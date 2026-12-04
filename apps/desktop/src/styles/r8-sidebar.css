@@ -1,0 +1,41 @@
+/* 第八轮：侧栏文件夹图标和文字大一号（§41）
+   本文件最后引入（main.tsx 中放在 r8-drag.css 之后），只覆盖侧栏（.sidebar 内）的尺寸，颜色和选中样式不动。
+   尺寸全部用 calc(Npx * var(--ui-scale))，跟「界面大小」小 / 标准 / 大 一起缩放。
+
+   标准档目标：文字 15px（原 13px）、图标 18px（原 16px）、行高 34px（原 30px）、
+   账号小圆点 18px（原 16px）、计数 14px（原 13px）、分组标题「文件夹」13px（原 12px）。
+
+   图标为什么用 !important：Icon 组件的 uiIconSize() 把 12~19 之间的尺寸归一成 14 或 16，
+   Sidebar.tsx 里即使写 size={18} 实际也只会渲染 16px；而且 Icon 会写内联 width/height。
+   所以这里用 CSS 直接覆盖 svg 尺寸（只针对侧栏行和类别标题里的第一层 svg，不碰箭头和右侧刷新 / 收起图标）。 */
+
+/* 行高和文字 */
+.sidebar .nav-row {
+  height: calc(34px * var(--ui-scale));
+  font-size: calc(15px * var(--ui-scale));
+}
+
+/* 图标：所有「文件夹」行的图标（所有收件箱、置顶、类别、更多、稍后提醒等） */
+.sidebar .nav-row > svg,
+.sidebar .cat-label > svg {
+  width: calc(18px * var(--ui-scale)) !important;
+  height: calc(18px * var(--ui-scale)) !important;
+}
+
+/* 账号小圆点（类别下的子项）：16 → 18px，字号 9 → 10px */
+.sidebar .account-dot {
+  width: calc(18px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+  font-size: calc(10px * var(--ui-scale));
+}
+
+/* 计数数字：13 → 14px */
+.sidebar .nav-count {
+  font-size: calc(14px * var(--ui-scale));
+}
+
+/* 分组标题「文件夹」：12 → 13px */
+.sidebar .sidebar-sub {
+  font-size: calc(13px * var(--ui-scale));
+}
+

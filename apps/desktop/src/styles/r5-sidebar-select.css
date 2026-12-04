@@ -1,0 +1,28 @@
+/* 第 18 节：侧栏选中样式改轻改小（用户反馈「选中样式不好看，太深，太大」）
+   原来是 30px 高的实心蓝条 + 白字，改为淡灰底 + 主文字色，上下各收 3px（底高 24px），圆角 6px */
+:root { --nav-active-bg: rgba(15, 30, 60, 0.08); }
+:root[data-theme="dark"] { --nav-active-bg: rgba(255, 255, 255, 0.08); }
+
+.nav-row::before { top: 3px; bottom: 3px; border-radius: 6px; }
+.nav-row.active::before { background: var(--nav-active-bg); }
+.nav-row.active { color: var(--text); font-weight: 500; }
+.nav-row.active svg { color: var(--accent, #0053ce); }
+.nav-row.active .chev-btn,
+.nav-row.active .chev-btn svg { color: var(--faint); }
+.nav-row.active .nav-count { color: var(--faint); }
+
+/* 第 22 节：分类间距（用户：「离得太远不紧凑」）
+   折叠的分类之间不再留 16px 组间距（那是为了分隔展开后的账号列表），紧挨着排；展开的分类后面留 8px */
+.cat-group + .cat-group { margin-top: 8px; }
+.cat-group.collapsed + .cat-group { margin-top: 0; }
+
+/* 第 22 节布局（参考图）：「所有收件箱」单独一组；「收件箱 ›」单独一组；置顶/草稿/已发送/归档一组；组间 14px，组内紧挨 */
+/* 第 25 节（用户：「把收件箱与置顶靠一起，把所有放到收件箱的位置」）：
+   所有收件箱、收件箱、置顶、草稿、已发送排成一组，中间不再留组间距 */
+.side-top-group { margin-bottom: 14px; } /* 分段：所有收件箱+置顶 与 各邮箱分类 之间留出段距 */
+.side-top-group .nav-row { padding-left: 32px; }
+/* 「文件夹」下的单行项（稍后提醒/定时发送/更多）图标与上面各类别图标对齐在同一列（x=32） */
+.sidebar-scroll > .nav-row:not(.child):not(.sub) { padding-left: 32px; }
+
+/* 第 33 节：侧栏刷新图标转速放慢（用户：「点击刷新，这个转动非常快」） */
+.sync-spin { animation: spin 1.6s linear infinite; }

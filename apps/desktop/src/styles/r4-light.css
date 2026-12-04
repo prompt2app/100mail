@@ -1,0 +1,36 @@
+/* 百邮 · 第四轮验收修正（第 15 节浅色色表、收件人行）。
+   浅色取值按 需求文档第 15 节「浅色主题配色（参考图实测）」表。深色不动。
+   由 Reader.tsx 引入。 */
+
+/* 邮件卡片：#ffffff，1px 描边 #e8e9ea，圆角 14px（阅读区外底 #f5f6f8、主文字 #000 已在 global.css 浅色变量里） */
+:root[data-theme="light"] .msg-card {
+  border: 1px solid #e8e9ea;
+  border-radius: 14px;
+}
+
+/* 工具栏按钮组底：#ffffff 胶囊（发丝描边让它在白底上可见） */
+:root[data-theme="light"] .r2-tb .tb-group {
+  background: #ffffff;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px #e8e9ea;
+}
+
+/* 发件人名称：#000 */
+.from-name {
+  color: var(--text);
+}
+
+/* 收件人行：「至」#9da9b9，收件人名字用链接蓝（浅色 #047eff，深色 #6cb4ff） */
+.card-recip .recip-prefix {
+  color: #9da9b9;
+}
+.card-recip .recip-name {
+  color: #047eff;
+}
+:root[data-theme="dark"] .card-recip .recip-prefix {
+  color: #6b7585;
+}
+:root[data-theme="dark"] .card-recip .recip-name {
+  color: #6cb4ff;
+}
+

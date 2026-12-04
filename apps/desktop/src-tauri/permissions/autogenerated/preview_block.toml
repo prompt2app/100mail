@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-block"
+description = "Enables the preview_block command without any pre-configured scope."
+commands.allow = ["preview_block"]
+
+[[permission]]
+identifier = "deny-preview-block"
+description = "Denies the preview_block command without any pre-configured scope."
+commands.deny = ["preview_block"]

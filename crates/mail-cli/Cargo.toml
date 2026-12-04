@@ -1,0 +1,20 @@
+[package]
+name = "mail-cli"
+version = "0.1.0"
+description = "100mail (百邮) command-line tool: lets AI agents and the terminal list, search, read and send mail"
+edition = "2021"
+license = "AGPL-3.0-only"
+keywords = ["email", "cli", "imap", "ai-agent", "mail-client"]
+categories = ["email", "command-line-utilities"]
+repository.workspace = true
+homepage.workspace = true
+
+[[bin]]
+name = "100mail"
+path = "src/main.rs"
+
+[dependencies]
+mail-core = { path = "../mail-core" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+keyring = { version = "3", features = ["apple-native"] }

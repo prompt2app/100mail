@@ -1,0 +1,32 @@
+# Rust
+target/
+
+# Node / 前端
+node_modules/
+apps/desktop/dist/
+apps/desktop/*.log
+
+# Tauri 生成物
+apps/desktop/src-tauri/gen/
+
+# 本地数据与日志
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# macOS / 编辑器
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# 测试与审计产物、备份
+.audit-*/
+.playwright-mcp/
+.r12-*.png
+*.tgz
+apps/desktop/.shots/
+# 只开源代码：设计文档、需求记录、截图不进仓库
+DESIGN.md
+docs/

@@ -1,0 +1,311 @@
+/* 百邮 · 第三轮 §15：列表头部（视图下拉 + 只看未读开关 + 搜索 + 写信）、发件人图标、浅色主题配色。
+   尺寸以第 9 节标准档为基线（列表标题 16px、发件人/主题 14px、摘要 13px、时间 12px、行距 62px），只在这里覆盖头部与头像。
+   由 MessageList.tsx 引入。 */
+
+/* ---------- 列表头部：总高 64px，与侧栏顶部、阅读区工具栏底边对齐 ---------- */
+.list-pane .list-head.r2-head.r15-head {
+  height: 64px;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 0 10px 0 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+.list-pane .list-head.r2-head.r15-head.selecting {
+  height: auto;
+  min-height: 64px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+/* 标题块：主标题（视图名）+ 下方副标题（账号 · 封数） */
+.r15-title-block {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+}
+.r15-title-row {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+.r15-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px 0 4px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.r15-title-btn:hover,
+.r15-title-btn.open {
+  background: var(--hover);
+}
+.r15-title-btn .list-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.r15-title-btn svg {
+  flex: none;
+  color: var(--faint);
+}
+.r15-title-block .list-sub.r15-sub {
+  font-size: var(--fs-cap);
+  line-height: 16px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  padding-left: 0;
+}
+
+/* 标题 ⌄ 下拉：视图 / 立即同步 / 按日期归档 */
+.r15-viewmenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: -6px;
+  z-index: 60;
+  min-width: 220px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--pane);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-sm);
+  animation: r2-fade 0.12s var(--ease);
+}
+/* 视图菜单：单选项（全部/只看未读）用左侧 ✓；勾选项（置顶在前）用方框，勾上时方框内 ✓ */
+.r15-viewmenu .r15-vm-item {
+  justify-content: flex-start;
+  gap: 8px;
+}
+.r15-vm-mark {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+}
+.r15-vm-mark.box {
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1.5px var(--text-2);
+}
+.r15-vm-mark.box.checked {
+  background: var(--accent);
+  box-shadow: none;
+  color: #ffffff;
+}
+.r15-vm-label {
+  flex: 1;
+  min-width: 0;
+}
+.r15-viewmenu-date {
+  padding: 0 0 2px;
+}
+/* 按日期归档子面板直接嵌在下拉里，不再是第二层浮层 */
+.r15-viewmenu-date .r2-hmenu {
+  position: static;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+}
+
+/* 右侧：只看未读开关 + 搜索 + 写信 */
+.r15-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+}
+.list-pane .r15-ibtn,
+.r15-head .r2-ibtn.r15-ibtn {
+  width: calc(32px * var(--ui-scale));
+  height: calc(32px * var(--ui-scale));
+  border-radius: 8px;
+}
+.r15-head .r2-ibtn.r15-ibtn svg {
+  width: calc(20px * var(--ui-scale));
+  height: calc(20px * var(--ui-scale));
+}
+
+/* ✓ 小胶囊开关（只看未读） */
+.r15-switch {
+  position: relative;
+  box-sizing: border-box;
+  width: calc(38px * var(--ui-scale));
+  height: calc(24px * var(--ui-scale));
+  min-width: 32px;
+  margin: 0 2px 0 0;
+  padding: 0;
+  border: 1px solid rgba(20, 30, 50, 0.12);
+  border-radius: 999px;
+  background: var(--switch-off, #d5d9df);
+  cursor: pointer;
+  transition: background 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+.r15-switch-knob {
+  position: absolute;
+  top: calc(3px * var(--ui-scale));
+  left: calc(3px * var(--ui-scale));
+  width: calc(16px * var(--ui-scale));
+  height: calc(16px * var(--ui-scale));
+  border-radius: 50%;
+  background: #ffffff;
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: transform 0.15s var(--ease);
+}
+.r15-switch-knob svg {
+  width: calc(9px * var(--ui-scale));
+  height: calc(9px * var(--ui-scale));
+}
+.r15-switch.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.r15-switch.on .r15-switch-knob {
+  transform: translateX(calc(14px * var(--ui-scale)));
+  color: var(--accent);
+}
+.r15-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 搜索展开：替换标题区，占同一行 */
+.r15-search-open {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+}
+.r15-search-open .search-box {
+  height: 30px;
+}
+
+/* ---------- 发件人头像 / 未读蓝点 ---------- */
+/* 未读蓝点 8px，位于头像左侧（悬停按钮之后） */
+.vlist .r15-unread {
+  position: absolute;
+  left: calc(30px * var(--ui-scale));
+  top: 50%;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--unread-dot, #2f8cff);
+  flex: none;
+}
+.vlist .row-avatar.sender-icon {
+  background: #ffffff;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--line);
+  text-shadow: none;
+}
+.vlist .row-avatar.sender-icon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  -webkit-user-drag: none;
+}
+/* 发件人：第 9 节规定半粗（600），已读/未读统一字重，未读靠颜色与圆点区分 */
+.vlist .row-from,
+.vlist .row.unread .row-from,
+.vlist .row-from-text,
+.vlist .row.unread .row-from-text {
+  font-weight: 600;
+}
+
+/* ---------- 浅色主题配色（第 15 节色表） ---------- */
+:root[data-theme="light"] {
+  --unread-dot: #047eff;
+  --switch-off: #cfd3da;
+}
+:root[data-theme="light"] .list-pane {
+  background: #ffffff;
+}
+:root[data-theme="light"] .r15-title-btn {
+  color: #000000;
+}
+:root[data-theme="light"] .r15-title-btn:hover,
+:root[data-theme="light"] .r15-title-btn.open {
+  background: #f3f4f5;
+}
+:root[data-theme="light"] .r15-viewmenu {
+  background: #ffffff;
+  border-color: #e8e9ea;
+  border-radius: 12px;
+}
+:root[data-theme="light"] .r15-viewmenu .r2-menu-sep,
+:root[data-theme="light"] .r2-menu-sep {
+  background: #f0f0f2;
+  border-color: #f0f0f2;
+}
+:root[data-theme="light"] .list-pane .group-label {
+  color: #6b7585;
+}
+:root[data-theme="light"] .vlist .row:hover {
+  background: #f3f4f5;
+}
+:root[data-theme="light"] .vlist .row.active,
+:root[data-theme="light"] .vlist .row.selected,
+:root[data-theme="light"] .vlist .row.active.selected {
+  background: #ebeced;
+  box-shadow: none;
+}
+:root[data-theme="light"] .vlist .row-from,
+:root[data-theme="light"] .vlist .row.unread .row-from,
+:root[data-theme="light"] .vlist .row-subject {
+  color: #000000;
+}
+:root[data-theme="light"] .vlist .row-snippet {
+  color: #5c6675;
+}
+:root[data-theme="light"] .vlist .row-time {
+  color: #6b7585;
+}
+
+:root[data-theme="dark"] {
+  --switch-off: #4a4f57;
+}
+
+/* 日期分组标题：数量与「全部归档」计数同源（同一个 group.items.length） */
+.group-count {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.group-archive-count {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}

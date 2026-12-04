@@ -1,0 +1,2941 @@
+//! 同步引擎：把 store / imap / smtp / mime / sanitize 串起来。
+//! 不依赖 Tauri：外壳通过 `EventSink` 接收事件，通过 `Secrets` 读写授权码（macOS 钥匙串）。
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine as _;
+use tokio::sync::Notify;
+
+use crate::imap::{encode_mailbox_name, IdleOutcome, ImapConn, RemoteFlags, RemoteFolder, RemoteHeader, MOVE_BATCH, SEARCH_BATCH};
+use crate::mime::{self, OutgoingFile};
+use crate::model::*;
+use crate::oauth::{self, Credential, OAuthClient};
+use crate::store::{DetailExtra, DraftRow, FolderRow, PendingJob, StoredMessage, Store, UndoRow};
+use crate::{blocklist, now_ms, providers, rules, sanitize, smtp, Error, Result};
+
+/// 归档文件夹在服务器上的名字：UTF-8「归档」的 modified UTF-7 编码（已用 Python utf-7 codec 核对）。
+pub const ARCHIVE_FOLDER_PATH: &str = "&X1JoYw-";
+/// 访问令牌过期前这么久就续期（毫秒）。
+const TOKEN_REFRESH_MARGIN_MS: i64 = 60_000;
+
+/// 初次同步只拉最近这么多个 UID 附近的邮件。
+const INITIAL_WINDOW: u32 = 300;
+/// 每轮刷新标记的最近邮件数。
+const FLAG_REFRESH_WINDOW: usize = 500;
+/// 定时收取间隔：没有 IDLE 或 IDLE 出错时每 60 秒同步一次。
+const POLL_INTERVAL: Duration = Duration::from_secs(60);
+/// 收件箱快速检查间隔：QQ/网易等服务器的 IDLE 推送并不可靠（实测新邮件到了也不推），
+/// 所以每 10 秒重新 SELECT 一次 INBOX 看 UIDNEXT，有新邮件就立即收取（验证码不用等一分钟）。
+const INBOX_CHECK: Duration = Duration::from_secs(10);
+/// 同步进行超过这么久时，「立即收取」会放弃这一轮重新开始（电脑睡眠唤醒后旧连接已断，要等很久才超时）。
+/// 每次同步收件箱后预取正文的最多封数（最近 3 天、不带附件、还没下载过正文的）。
+const PREFETCH_BODIES: i64 = 10;
+/// 同步进行超过这么久时，「立即收取」会放弃这一轮重新开始的阈值。
+const STUCK_SYNC: Duration = Duration::from_secs(8);
+
+/// 授权码存储（外壳用 keyring 实现；测试用内存实现）。
+pub trait Secrets: Send + Sync {
+    fn get(&self, account_id: &str) -> Result<Option<String>>;
+    fn set(&self, account_id: &str, password: &str) -> Result<()>;
+    fn delete(&self, account_id: &str) -> Result<()>;
+    /// OAuth2 refresh token（第二轮，钥匙串的独立 service）。
+    fn get_refresh_token(&self, account_id: &str) -> Result<Option<String>>;
+    fn set_refresh_token(&self, account_id: &str, token: &str) -> Result<()>;
+    fn delete_refresh_token(&self, account_id: &str) -> Result<()>;
+}
+
+/// 引擎产生的事件；外壳映射为 DESIGN.md 中的 `mail://...` 事件名。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Accounts(Vec<Account>),
+    Changed(ChangedEvent),
+    Outbox(OutboxItem),
+    NewMail(NewMailEvent),
+    OpFailed(OpFailedEvent),
+    /// 第二轮：一次同步中被黑名单拦截的邮件数。
+    Blocked(BlockedEvent),
+    /// 第二轮：一键授权进度。
+    Oauth(OauthEvent),
+}
+
+pub trait EventSink: Send + Sync {
+    fn emit(&self, event: Event);
+}
+
+/// 远程操作的目标文件夹。
+#[derive(Debug, Clone)]
+enum Target {
+    /// 用户选择的固定文件夹路径（同一账号内）。
+    Path(String),
+    /// 按角色查找（归档/删除/垃圾邮件），按账号分别解析；找不到则在服务器创建 fallback 名字。
+    Role { roles: &'static [FolderRole], fallback: &'static str },
+}
+
+/// 远程操作类型。
+#[derive(Debug, Clone)]
+enum RemoteOp {
+    Flag { flag: &'static str, add: bool },
+    Move { target: Target },
+    Expunge,
+}
+
+pub struct Engine {
+    store: Store,
+    secrets: Arc<dyn Secrets>,
+    sink: Arc<dyn EventSink>,
+    cache_dir: PathBuf,
+    wakers: Mutex<HashMap<String, Arc<Notify>>>,
+    outbox_wake: Arc<Notify>,
+    started: AtomicBool,
+    /// 串行化草稿的服务器副本替换，避免同一草稿两次保存并发时留下两份。
+    draft_lock: tokio::sync::Mutex<()>,
+    /// 每个账号一条远程操作队列：同一账号的标记/移动按提交顺序执行，避免快速切换时服务器状态与界面相反。
+    remote_queues: Mutex<HashMap<String, tokio::sync::mpsc::UnboundedSender<RemoteJob>>>,
+    /// Google 应用配置（第二轮）；None = 未配置，oauth_configured 为 false。
+    google: Mutex<Option<OAuthClient>>,
+    /// 是否有一键授权正在进行（同一时间只允许一个）。
+    oauth_active: AtomicBool,
+    /// 取消正在等待回调的授权。
+    oauth_cancel: Arc<Notify>,
+    /// 访问令牌缓存：账号 id → (access_token, 过期时间毫秒)。只放内存。
+    access_tokens: Mutex<HashMap<String, (String, i64)>>,
+}
+
+/// 远程操作结束后的回调，参数是服务器上真正成功的邮件 id。用于「成功后才写拦截日志」。
+type DoneFn = Box<dyn FnOnce(HashSet<String>) + Send>;
+
+/// 一批待执行的远程操作（同一账号）。
+struct RemoteJob {
+    snaps: Vec<StoredMessage>,
+    op: RemoteOp,
+    changed: BTreeMap<String, Vec<String>>,
+    on_done: Option<DoneFn>,
+    /// 对应 `pending_remote` 里的记录；执行结束（成功或回滚）后删除。
+    pending_id: Option<String>,
+    /// 只用来等待：队列执行到这里时发送信号，之前排队的操作都已完成（撤销归档前使用）。
+    barrier: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+/// 持久化到 `pending_remote.op` 的远程操作描述（只有移动和删除需要持久化）。
+/// 两个可选 UID 取较小的那个（用于汇总失败的最小 UID）。
+fn min_opt(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (x, None) => x,
+        (None, y) => y,
+    }
+}
+
+/// 同一批次里动作相同的邮件合并成一次服务器操作。
+fn rule_group_key(a: &RuleAction) -> String {
+    match a {
+        RuleAction::Folder { path } => format!("folder:{path}"),
+        RuleAction::Archive => "archive".into(),
+        RuleAction::MarkRead => "read".into(),
+        RuleAction::Trash => "trash".into(),
+        RuleAction::NewFolder { name } => format!("new:{name}"),
+    }
+}
+
+fn encode_op(op: &RemoteOp) -> Option<String> {
+    let v = match op {
+        RemoteOp::Move { target: Target::Path(p) } => serde_json::json!({"kind": "path", "path": p}),
+        RemoteOp::Move { target: Target::Role { fallback, .. } } => serde_json::json!({"kind": "role", "fallback": fallback}),
+        RemoteOp::Expunge => serde_json::json!({"kind": "expunge"}),
+        RemoteOp::Flag { .. } => return None,
+    };
+    Some(v.to_string())
+}
+
+fn decode_op(s: &str) -> Option<RemoteOp> {
+    let v: serde_json::Value = serde_json::from_str(s).ok()?;
+    match v["kind"].as_str()? {
+        "path" => Some(RemoteOp::Move { target: Target::Path(v["path"].as_str()?.to_string()) }),
+        "role" => {
+            let target = match v["fallback"].as_str()? {
+                "Trash" => Target::Role { roles: &[FolderRole::Trash], fallback: "Trash" },
+                "Junk" => Target::Role { roles: &[FolderRole::Junk], fallback: "Junk" },
+                _ => return None,
+            };
+            Some(RemoteOp::Move { target })
+        }
+        "expunge" => Some(RemoteOp::Expunge),
+        _ => None,
+    }
+}
+
+/// 按日期归档的范围校验：至少给一个边界；before 必须晚于 after。
+fn check_date_range(r: &DateRange) -> Result<()> {
+    match (r.before, r.after) {
+        (None, None) => Err(Error::msg("请选择日期范围")),
+        (Some(b), Some(a)) if b <= a => Err(Error::msg("日期范围不对：开始日期要早于结束日期")),
+        _ => Ok(()),
+    }
+}
+
+fn folder_id_of(account_id: &str, path: &str) -> String {
+    format!("{account_id}:{path}")
+}
+
+fn message_id_of(folder_id: &str, uid: u32) -> String {
+    format!("{folder_id}|{uid}")
+}
+
+fn cache_key(s: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+fn participants_key(from: &Address, to: &[Address]) -> String {
+    let mut v: Vec<String> = std::iter::once(from.email.to_lowercase())
+        .chain(to.iter().map(|a| a.email.to_lowercase()))
+        .collect();
+    v.sort();
+    v.dedup();
+    v.join(",")
+}
+
+/// 会话 ID：优先用 References 的第一个（根邮件）→ In-Reply-To → 自己的 Message-ID；
+/// 没有 Message-ID 时退化为「规范化主题 + 参与人」。
+fn thread_key(h: &mime::ParsedHeaders) -> String {
+    if let Some(root) = h.references.first().or(h.in_reply_to.as_ref()).or(h.message_id.as_ref()) {
+        return format!("mid:{root}");
+    }
+    format!("subj:{}|{}", mime::normalize_subject(&h.subject).to_lowercase(), participants_key(h.from.first().unwrap_or(&Address::default()), &h.to))
+}
+
+/// 授权码不能明文发到外网：非本机服务器必须加密（TLS 或 STARTTLS）。
+fn ensure_secure(cfg: &ServerConfig) -> Result<()> {
+    let local = matches!(cfg.host.as_str(), "localhost" | "127.0.0.1" | "::1");
+    if cfg.security == Security::None && !local {
+        return Err(Error::msg("为保护授权码，不允许对非本机服务器使用无加密连接（请选择 SSL/TLS 或 STARTTLS）"));
+    }
+    Ok(())
+}
+
+fn gmail_like(host: &str) -> bool {
+    host.to_ascii_lowercase().contains("gmail")
+}
+
+impl Engine {
+    /// 数据目录下打开数据库（mail.db）与附件缓存（attachments/）。
+    pub fn open(data_dir: &Path, secrets: Arc<dyn Secrets>, sink: Arc<dyn EventSink>) -> Result<Arc<Engine>> {
+        std::fs::create_dir_all(data_dir)?;
+        let store = Store::open(data_dir.join("mail.db"))?;
+        let engine = Self::with_store(store, data_dir.join("attachments"), secrets, sink)?;
+        engine.set_google_client(oauth::load_client(data_dir));
+        Ok(engine)
+    }
+
+    /// 设置 Google 应用配置（None 表示未配置）。测试时也用它指向本地假服务器。
+    pub fn set_google_client(&self, client: Option<OAuthClient>) {
+        *self.google.lock().unwrap() = client;
+    }
+
+    fn google_client(&self) -> Option<OAuthClient> {
+        self.google.lock().unwrap().clone()
+    }
+
+    /// 某服务商是否已配置一键授权所需的 Client ID。
+    pub fn oauth_configured(&self, provider: &str) -> bool {
+        provider == "gmail" && self.google_client().is_some()
+    }
+
+    pub fn with_store(store: Store, cache_dir: PathBuf, secrets: Arc<dyn Secrets>, sink: Arc<dyn EventSink>) -> Result<Arc<Engine>> {
+        std::fs::create_dir_all(&cache_dir)?;
+        Ok(Arc::new(Engine {
+            store,
+            secrets,
+            sink,
+            cache_dir,
+            wakers: Mutex::new(HashMap::new()),
+            outbox_wake: Arc::new(Notify::new()),
+            started: AtomicBool::new(false),
+            draft_lock: tokio::sync::Mutex::new(()),
+            remote_queues: Mutex::new(HashMap::new()),
+            google: Mutex::new(None),
+            oauth_active: AtomicBool::new(false),
+            oauth_cancel: Arc::new(Notify::new()),
+            access_tokens: Mutex::new(HashMap::new()),
+        }))
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    fn waker(&self, account_id: &str) -> Arc<Notify> {
+        self.wakers.lock().unwrap().entry(account_id.to_string()).or_insert_with(|| Arc::new(Notify::new())).clone()
+    }
+
+    fn emit_accounts(&self) {
+        if let Ok(list) = self.store.list_accounts() {
+            self.sink.emit(Event::Accounts(list));
+        }
+    }
+
+    fn set_status(&self, account_id: &str, status: AccountStatus, err: Option<String>) {
+        if let Ok(Some(mut a)) = self.store.get_account(account_id) {
+            a.status = status;
+            a.last_error = err;
+            if status == AccountStatus::Ok {
+                a.last_sync_at = Some(now_ms());
+            }
+            let _ = self.store.put_account(&a);
+        }
+        self.emit_accounts();
+    }
+
+    fn password(&self, account_id: &str) -> Result<String> {
+        self.secrets.get(account_id)?.ok_or_else(|| Error::msg("找不到该账号的授权码，请重新添加账号"))
+    }
+
+    /// 账号的登录凭据：授权码读钥匙串；OAuth2 账号取访问令牌（过期前自动续期）。
+    pub async fn credential(&self, acc: &Account) -> Result<Credential> {
+        match acc.auth_type {
+            AuthType::Password => Ok(Credential::Password(self.password(&acc.id)?)),
+            AuthType::OAuth2 => Ok(Credential::XOAuth2(self.access_token(&acc.id).await?)),
+        }
+    }
+
+    /// 取有效的访问令牌；缓存未过期则直接用，否则用 refresh token 换新。
+    /// refresh 返回 invalid_grant 时返回 ERR_INVALID_GRANT（调用方把它写入 lastError）。
+    async fn access_token(&self, account_id: &str) -> Result<String> {
+        let now = now_ms();
+        let cached = self.access_tokens.lock().unwrap().get(account_id).cloned();
+        if let Some((tok, exp)) = cached {
+            if exp - TOKEN_REFRESH_MARGIN_MS > now {
+                return Ok(tok);
+            }
+        }
+        let client = self.google_client().ok_or_else(|| Error::msg(oauth::ERR_NOT_CONFIGURED))?;
+        let refresh = self
+            .secrets
+            .get_refresh_token(account_id)?
+            .ok_or_else(|| Error::msg(oauth::ERR_INVALID_GRANT))?;
+        let t = oauth::refresh_access_token(&client, &refresh).await?;
+        if let Some(rt) = &t.refresh_token {
+            self.secrets.set_refresh_token(account_id, rt)?;
+        }
+        self.access_tokens
+            .lock()
+            .unwrap()
+            .insert(account_id.to_string(), (t.access_token.clone(), now + t.expires_in * 1000));
+        Ok(t.access_token)
+    }
+
+    /// 测试与诊断用：取账号的当前凭据（OAuth2 会按需续期）。
+    pub async fn account_credential(&self, account_id: &str) -> Result<Credential> {
+        let acc = self.store.get_account(account_id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+        self.credential(&acc).await
+    }
+
+    fn emit_oauth(&self, stage: OAuthStage, message: Option<String>) {
+        self.sink.emit(Event::Oauth(OauthEvent { provider: OAuthProvider::Gmail, stage, message }));
+    }
+
+    // ================= 启动 =================
+
+    /// 启动后台任务：每个账号的同步循环、发件箱、稍后提醒。需在 tokio 运行时内调用一次。
+    pub fn start(self: &Arc<Self>) {
+        if self.started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        // 启动清理：删除孤儿数据；上次发送中途退出的邮件标为失败，发送状态未知，由用户决定是否重试
+        let _ = self.store.purge_orphans();
+        let _ = self.store.purge_undo_moves(now_ms());
+        for item in self.store.recover_sending_outbox().unwrap_or_default() {
+            self.sink.emit(Event::Outbox(item));
+        }
+        self.resume_pending();
+        for acc in self.store.list_accounts().unwrap_or_default() {
+            self.spawn_account_loop(acc.id);
+        }
+        let me = self.clone();
+        tokio::spawn(async move { me.outbox_loop().await });
+        let me = self.clone();
+        tokio::spawn(async move { me.snooze_loop().await });
+        let me = self.clone();
+        tokio::spawn(async move { me.wake_watch_loop().await });
+    }
+
+    /// 电脑睡眠唤醒检测：每 5 秒看一次墙上时间，比预期多走了 20 秒以上就是刚睡醒过。
+    /// 这时各账号挂着的连接早已断开，立刻全部重新收取，不等旧连接慢慢超时。
+    async fn wake_watch_loop(self: Arc<Self>) {
+        let step = Duration::from_secs(5);
+        let mut last = std::time::SystemTime::now();
+        loop {
+            tokio::time::sleep(step).await;
+            let now = std::time::SystemTime::now();
+            let gap = now.duration_since(last).unwrap_or_default();
+            last = now;
+            if gap > step + Duration::from_secs(20) {
+                tracing::info!("检测到电脑刚从睡眠中唤醒（停了约 {} 秒），立即收取全部账号", gap.as_secs());
+                self.sync_now(None);
+            }
+        }
+    }
+
+    fn spawn_account_loop(self: &Arc<Self>, account_id: String) {
+        let me = self.clone();
+        tokio::spawn(async move { me.account_loop(account_id).await });
+    }
+
+    async fn account_loop(self: Arc<Self>, account_id: String) {
+        let wake = self.waker(&account_id);
+        loop {
+            let Some(acc) = self.store.get_account(&account_id).ok().flatten() else {
+                return;
+            };
+            if !acc.enabled {
+                // 第 37 节：已停用，不连服务器也不 IDLE；启用或手动同步时会被唤醒
+                wake.notified().await;
+                continue;
+            }
+            // 同步期间用户点了「立即收取」：同步已跑了一阵（多半卡在电脑睡眠后断掉的连接上，要等超时），
+            // 就放弃这一轮马上重来；刚开始的同步则跑完后立刻再收一轮。
+            let started = std::time::Instant::now();
+            let mut again = false;
+            {
+                let sync = self.sync_account(&account_id);
+                tokio::pin!(sync);
+                loop {
+                    tokio::select! {
+                        r = &mut sync => {
+                            if let Err(e) = r {
+                                tracing::warn!("账号 {account_id} 同步出错：{e}");
+                                self.set_status(&account_id, AccountStatus::Error, Some(e.to_string()));
+                            }
+                            break;
+                        }
+                        _ = wake.notified() => {
+                            if started.elapsed() > STUCK_SYNC {
+                                tracing::warn!("账号 {account_id} 本轮同步已进行 {} 秒，按立即收取重新开始", started.elapsed().as_secs());
+                                again = true;
+                                break;
+                            }
+                            again = true;
+                        }
+                    }
+                }
+            }
+            if again {
+                continue;
+            }
+            // 等待收件箱推送（IDLE）或定时检查，期间用户点刷新会立即唤醒。
+            tokio::select! {
+                _ = wake.notified() => {}
+                _ = self.wait_for_inbox_change(&account_id) => {}
+            }
+        }
+    }
+
+    /// 等收件箱有变化再回去做一轮完整同步。
+    ///
+    /// 保持一条连接，每 INBOX_CHECK 秒检查一次收件箱：支持 IDLE 的服务器先 IDLE 等推送（推送一到立刻返回），
+    /// 到点后重新 SELECT INBOX，比较 UIDNEXT / EXISTS（QQ、网易的 IDLE 常常不推，但重新 SELECT 能看到新邮件）。
+    /// 发现变化立即返回；最长 POLL_INTERVAL 也返回一次，顺带同步其它文件夹和已读/星标。
+    /// 这样验证码类邮件最迟约 10 秒就能收到（原来要等满 60 秒的整轮同步）。
+    async fn wait_for_inbox_change(&self, account_id: &str) {
+        let Some(acc) = self.store.get_account(account_id).ok().flatten() else { return };
+        let Ok(cred) = self.credential(&acc).await else {
+            tokio::time::sleep(POLL_INTERVAL).await;
+            return;
+        };
+        let started = std::time::Instant::now();
+        let res = async {
+            let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+            let remote = conn.list_folders().await?;
+            let base = conn.select("INBOX").await?;
+            loop {
+                let left = POLL_INTERVAL.saturating_sub(started.elapsed());
+                if left.is_zero() {
+                    break;
+                }
+                let step = left.min(INBOX_CHECK);
+                let pushed = match conn.idle_wait(step).await? {
+                    IdleOutcome::Unsupported => {
+                        tokio::time::sleep(step).await;
+                        false
+                    }
+                    IdleOutcome::Timeout => false,
+                    IdleOutcome::NewData(d) => {
+                        tracing::debug!("[{}] 收件箱推送：{d}", acc.email);
+                        true
+                    }
+                };
+                let now = conn.select("INBOX").await?;
+                let moved = now.uidnext != base.uidnext || now.exists != base.exists || now.uidvalidity != base.uidvalidity;
+                if pushed || moved {
+                    tracing::info!(
+                        "[{}] 收件箱有变化（推送 {}，UIDNEXT {} → {}，封数 {} → {}），在这条连接上立即收取",
+                        acc.email, pushed, base.uidnext, now.uidnext, base.exists, now.exists
+                    );
+                    // QQ 等服务器：新邮件先推送到这条一直挂着的连接，新开的连接要过一两分钟才看得到。
+                    // 所以就在这条连接上把收件箱收下来，不等后面新开连接的整轮同步。
+                    self.sync_inbox_on(account_id, &mut conn, &remote).await;
+                    break;
+                }
+            }
+            conn.logout().await;
+            Ok::<(), Error>(())
+        }
+        .await;
+        if let Err(e) = res {
+            tracing::warn!("[{}] 收件箱检查连接出错，稍后重试：{e}", acc.email);
+            let left = POLL_INTERVAL.saturating_sub(started.elapsed());
+            tokio::time::sleep(left.max(INBOX_CHECK)).await;
+        }
+    }
+
+    /// 预取收件箱里最新几封新邮件的正文（同一条连接），第一次点开时不用再现连服务器下载。
+    async fn prefetch_inbox_bodies(&self, account_id: &str, conn: &mut ImapConn, inbox_path: &str) {
+        let fid = folder_id_of(account_id, inbox_path);
+        let since = now_ms() - 3 * 24 * 3600 * 1000;
+        let list = match self.store.recent_without_body(&fid, since, PREFETCH_BODIES) {
+            Ok(l) if !l.is_empty() => l,
+            _ => return,
+        };
+        if conn.select(inbox_path).await.is_err() {
+            return;
+        }
+        let t0 = std::time::Instant::now();
+        let mut n = 0;
+        for (uid, id) in list {
+            let Ok(raw) = conn.fetch_raw(uid).await else { break };
+            let Ok(Some(m)) = self.store.get_message(&id) else { continue };
+            if m.body_raw.is_some() {
+                continue;
+            }
+            if self.store_body(m, &raw).is_ok() {
+                n += 1;
+            }
+        }
+        tracing::info!("预取正文 {n} 封（{} ms）", t0.elapsed().as_millis());
+    }
+
+    /// 在已登录的连接上只同步收件箱（检查连接发现变化时用），完成后通知界面刷新。
+    async fn sync_inbox_on(&self, account_id: &str, conn: &mut ImapConn, remote: &[RemoteFolder]) {
+        let selectable: Vec<&RemoteFolder> = remote.iter().filter(|f| f.selectable).collect();
+        let Some(inbox) = selectable.iter().find(|f| f.role == FolderRole::Inbox).copied() else { return };
+        let known_paths: HashSet<String> = selectable.iter().map(|f| f.path.clone()).collect();
+        let mut roles: HashMap<FolderRole, String> = HashMap::new();
+        for f in selectable.iter() {
+            roles.entry(f.role).or_insert_with(|| f.path.clone());
+        }
+        let mut changed = Vec::new();
+        let t0 = std::time::Instant::now();
+        match self.sync_folder(account_id, conn, inbox, &mut changed, &roles, &known_paths).await {
+            Ok(n) => {
+                if n > 0 {
+                    self.sink.emit(Event::Blocked(BlockedEvent { count: n }));
+                }
+                tracing::info!("收件箱快速收取完成（{} ms）", t0.elapsed().as_millis());
+            }
+            Err(e) => tracing::warn!("收件箱快速收取失败：{e}"),
+        }
+        if !changed.is_empty() {
+            self.sink.emit(Event::Changed(ChangedEvent { account_id: account_id.into(), folder_ids: changed }));
+        }
+        self.prefetch_inbox_bodies(account_id, conn, &inbox.path).await;
+    }
+
+    /// 立即同步（None = 全部账号）。异步进行，进度走 mail://accounts 事件。
+    pub fn sync_now(&self, account_id: Option<&str>) {
+        tracing::info!("立即收取：{}", account_id.unwrap_or("全部账号"));
+        match account_id {
+            Some(id) => self.waker(id).notify_one(),
+            None => {
+                for a in self.store.list_accounts().unwrap_or_default() {
+                    self.waker(&a.id).notify_one();
+                }
+            }
+        }
+    }
+
+    // ================= 账号 =================
+
+    /// 测试 IMAP 登录与 SMTP 认证。
+    pub async fn test_account(&self, new: &NewAccount, password: &str) -> Result<()> {
+        ensure_secure(&new.imap)?;
+        ensure_secure(&new.smtp)?;
+        let username = if new.username.trim().is_empty() { new.email.clone() } else { new.username.clone() };
+        let conn = ImapConn::connect(&new.imap, &username, password).await?;
+        conn.logout().await;
+        smtp::test_connection(&new.smtp, &username, password).await
+    }
+
+    /// 先测试再保存；密码只进钥匙串。随后后台开始首次同步。
+    pub async fn add_account(self: &Arc<Self>, new: NewAccount, password: String) -> Result<Account> {
+        self.test_account(&new, &password).await?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let username = if new.username.trim().is_empty() { new.email.clone() } else { new.username.clone() };
+        let account = Account {
+            id: id.clone(),
+            email: new.email.clone(),
+            display_name: if new.display_name.trim().is_empty() { new.email.clone() } else { new.display_name.clone() },
+            color: palette_color(&id),
+            imap: new.imap,
+            smtp: new.smtp,
+            username,
+            signature: String::new(),
+            auth_type: AuthType::Password,
+            status: AccountStatus::Syncing,
+            last_error: None,
+            last_sync_at: None,
+            enabled: true,
+        };
+        self.secrets.set(&id, &password)?;
+        self.store.put_account(&account)?;
+        self.emit_accounts();
+        if self.started.load(Ordering::SeqCst) {
+            self.spawn_account_loop(id.clone());
+        }
+        self.waker(&id).notify_one();
+        Ok(account)
+    }
+
+    pub async fn update_account(self: &Arc<Self>, account: Account, password: Option<String>) -> Result<Account> {
+        let existing = self.store.get_account(&account.id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+        // 登录方式不能互相切换：OAuth2 账号没有授权码，授权码账号也不能改成一键授权
+        if existing.auth_type != account.auth_type {
+            return Err(Error::msg(match existing.auth_type {
+                AuthType::OAuth2 => "Gmail 账号不能改为授权码登录，请删除后重新添加",
+                AuthType::Password => "这个账号不能改为一键授权，请删除后重新添加",
+            }));
+        }
+        // OAuth2 账号忽略 password（没有授权码可改）
+        let password = if account.auth_type == AuthType::OAuth2 { None } else { password };
+        if let Some(pw) = &password {
+            let new = NewAccount {
+                email: account.email.clone(),
+                display_name: account.display_name.clone(),
+                username: account.username.clone(),
+                imap: account.imap.clone(),
+                smtp: account.smtp.clone(),
+            };
+            self.test_account(&new, pw).await?;
+            self.secrets.set(&account.id, pw)?;
+        }
+        self.store.put_account(&account)?;
+        self.emit_accounts();
+        self.waker(&account.id).notify_one();
+        Ok(account)
+    }
+
+    /// 启用 / 停用账号（第 37 节）。停用：同步循环与 IDLE 挂起，本地邮件和授权码保留；启用：立即同步。
+    pub fn set_account_enabled(self: &Arc<Self>, account_id: &str, enabled: bool) -> Result<Account> {
+        let mut acc = self.store.get_account(account_id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+        if acc.enabled == enabled {
+            return Ok(acc);
+        }
+        acc.enabled = enabled;
+        self.store.put_account(&acc)?;
+        self.emit_accounts();
+        // 唤醒账号循环：停用时打断正在进行的 IDLE，启用时立即同步
+        self.waker(account_id).notify_one();
+        Ok(acc)
+    }
+
+    pub fn remove_account(&self, account_id: &str) -> Result<()> {
+        // 先记下邮件 id，删库后清理它们的附件缓存（明文文件不能残留在应用目录里）
+        let ids = self.store.message_ids_for_account(account_id)?;
+        self.store.delete_account(account_id)?;
+        for id in ids {
+            let _ = std::fs::remove_dir_all(self.cache_dir.join(cache_key(&id)));
+        }
+        let _ = self.secrets.delete(account_id);
+        let _ = self.secrets.delete_refresh_token(account_id);
+        self.access_tokens.lock().unwrap().remove(account_id);
+        self.emit_accounts();
+        Ok(())
+    }
+
+    pub fn list_accounts(&self) -> Result<Vec<Account>> {
+        self.store.list_accounts()
+    }
+
+    pub fn list_folders(&self, account_id: Option<&str>) -> Result<Vec<Folder>> {
+        self.store.list_folders(account_id)
+    }
+
+    // ================= 同步 =================
+
+    /// 完整同步一个账号：文件夹列表 → 每个文件夹增量拉取 → 删除检测 → 标记刷新。
+    /// 单个文件夹失败只记录、不影响其他文件夹（INBOX 优先同步）；所有错误汇总后返回。
+    pub async fn sync_account(&self, account_id: &str) -> Result<()> {
+        let acc = self.store.get_account(account_id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+        if !acc.enabled {
+            // 第 37 节：停用的账号不连服务器
+            return Ok(());
+        }
+        let t0 = std::time::Instant::now();
+        tracing::info!("[{}] 开始同步：读取凭据", acc.email);
+        let cred = self.credential(&acc).await?;
+        self.set_status(account_id, AccountStatus::Syncing, None);
+        tracing::info!("[{}] 连接 {}:{}", acc.email, acc.imap.host, acc.imap.port);
+        let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+        tracing::info!("[{}] 登录成功（{} ms），列文件夹", acc.email, t0.elapsed().as_millis());
+        let remote = conn.list_folders().await?;
+        tracing::info!("[{}] 服务器共 {} 个文件夹", acc.email, remote.len());
+        let mut selectable: Vec<&RemoteFolder> = remote.iter().filter(|f| f.selectable).collect();
+        // INBOX 优先：前面的文件夹出错不应该让收件箱拿不到新邮件
+        selectable.sort_by_key(|f| if f.role == FolderRole::Inbox { 0 } else { 1 });
+        let paths: Vec<String> = selectable.iter().map(|f| f.path.clone()).collect();
+        let known_paths: HashSet<String> = paths.iter().cloned().collect();
+        self.store.retain_folders(account_id, &paths)?;
+        // 角色 → 服务器路径：黑名单拦截移到废纸篓/垃圾邮件时需要
+        let mut roles: HashMap<FolderRole, String> = HashMap::new();
+        for f in selectable.iter() {
+            roles.entry(f.role).or_insert_with(|| f.path.clone());
+        }
+        let mut changed = Vec::new();
+        let mut emitted = 0usize;
+        let mut errors: Vec<String> = Vec::new();
+        let mut blocked_total: i64 = 0;
+        for rf in selectable {
+            let Some(cur) = self.store.get_account(account_id)? else {
+                // 同步途中账号被删除：立即停止写入，避免孤儿数据
+                return Err(Error::msg("账号已删除"));
+            };
+            if !cur.enabled {
+                // 同步途中被停用：不再处理后面的文件夹
+                break;
+            }
+            let tf = std::time::Instant::now();
+            tracing::info!("[{}] 同步文件夹 {}（{}）", acc.email, rf.name, rf.path);
+            match self.sync_folder(account_id, &mut conn, rf, &mut changed, &roles, &known_paths).await {
+                Ok(n) => {
+                    blocked_total += n;
+                    tracing::info!("[{}] 文件夹 {} 完成（{} ms）", acc.email, rf.name, tf.elapsed().as_millis());
+                    // 每个文件夹同步完就通知界面刷新（收件箱排第一个），新邮件不用等全部文件夹都同步完才出现
+                    if changed.len() > emitted {
+                        self.sink.emit(Event::Changed(ChangedEvent {
+                            account_id: account_id.into(),
+                            folder_ids: changed[emitted..].to_vec(),
+                        }));
+                        emitted = changed.len();
+                    }
+                    if rf.role == FolderRole::Inbox {
+                        self.prefetch_inbox_bodies(account_id, &mut conn, &rf.path).await;
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("[{}] 同步文件夹 {}（{}）失败（{} ms）：{e}", acc.email, rf.name, rf.path, tf.elapsed().as_millis());
+                    // 超时或断线后这条连接里可能还残留上一条命令的数据，继续用会让后面的文件夹也超时：重连
+                    let msg = e.to_string();
+                    if msg.contains("超时") || msg.contains("断开") || msg.contains("IMAP 错误") {
+                        // 坏连接直接丢弃，不发 LOGOUT（它也会等到超时）
+                        drop(conn);
+                        match ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await {
+                            Ok(c) => {
+                                conn = c;
+                                tracing::info!("[{}] 已重新连接", acc.email);
+                            }
+                            Err(e2) => {
+                                tracing::warn!("[{}] 重新连接失败：{e2}", acc.email);
+                                errors.push(format!("{}：{e}", rf.name));
+                                return Err(Error::msg(format!("部分文件夹同步失败：{}", errors.join("；"))));
+                            }
+                        }
+                    }
+                    errors.push(format!("{}：{e}", rf.name));
+                }
+            }
+        }
+        conn.logout().await;
+        if blocked_total > 0 {
+            self.sink.emit(Event::Blocked(BlockedEvent { count: blocked_total }));
+        }
+        self.sink.emit(Event::Changed(ChangedEvent { account_id: account_id.into(), folder_ids: changed }));
+        tracing::info!("[{}] 本轮同步结束，用时 {} ms，失败 {} 个文件夹", acc.email, t0.elapsed().as_millis(), errors.len());
+        if errors.is_empty() {
+            self.set_status(account_id, AccountStatus::Ok, None);
+            Ok(())
+        } else {
+            Err(Error::msg(format!("部分文件夹同步失败：{}", errors.join("；"))))
+        }
+    }
+
+    /// 同步单个文件夹。返回本次被黑名单拦截的邮件数。出错时由调用方记录，不影响其他文件夹。
+    async fn sync_folder(
+        &self,
+        account_id: &str,
+        conn: &mut ImapConn,
+        rf: &RemoteFolder,
+        changed: &mut Vec<String>,
+        roles: &HashMap<FolderRole, String>,
+        known_paths: &HashSet<String>,
+    ) -> Result<i64> {
+        let fid = folder_id_of(account_id, &rf.path);
+        let prev = self.store.get_folder(&fid)?;
+        let folder = Folder {
+            id: fid.clone(),
+            account_id: account_id.into(),
+            name: rf.name.clone(),
+            path: rf.path.clone(),
+            role: rf.role,
+            unread: 0,
+            total: 0,
+        };
+        self.store.put_folder(&FolderRow {
+            folder,
+            uidvalidity: prev.as_ref().and_then(|p| p.uidvalidity),
+            last_uid: prev.as_ref().map(|p| p.last_uid).unwrap_or(0),
+        })?;
+        let info = conn.select(&rf.path).await?;
+        let mut last_uid = prev.as_ref().map(|p| p.last_uid).unwrap_or(0);
+        let mut first_sync = prev.as_ref().map(|p| p.last_uid == 0).unwrap_or(true);
+        let uv_changed = prev
+            .as_ref()
+            .map(|p| p.uidvalidity.is_some() && p.uidvalidity != Some(info.uidvalidity))
+            .unwrap_or(false);
+        // 置顶与稍后提醒是本地状态：UIDVALIDITY 变化时按 Message-ID 迁移到重新拉取的记录
+        let mut carry: HashMap<String, (bool, Option<i64>)> = HashMap::new();
+        if uv_changed {
+            for (_, id) in self.store.folder_uids(&fid)? {
+                if let Some(m) = self.store.get_message(&id)? {
+                    if m.summary.pinned || m.summary.snooze_until.is_some() {
+                        if let Some(mid) = m.extra.message_id_header.clone() {
+                            carry.insert(mid, (m.summary.pinned, m.summary.snooze_until));
+                        }
+                    }
+                }
+            }
+            // 服务器重建了文件夹：本地缓存全部作废，重新拉取，且不当作新邮件通知
+            self.store.clear_folder(&fid)?;
+            last_uid = 0;
+            first_sync = true;
+        }
+        let from = if last_uid == 0 { info.uidnext.saturating_sub(INITIAL_WINDOW).max(1) } else { last_uid + 1 };
+        // 收件箱：按序号核对最后 30 封。QQ 偶尔 UID FETCH n:* 看不到刚到的新邮件（EXISTS 已经加 1），
+        // 序号能拿到它的 UID，后面按 UID 单独拉。只取比游标大的，避免把本地刚移走、服务器还没移完的邮件拉回来。
+        let mut extra_uids: Option<String> = None;
+        if rf.role == FolderRole::Inbox && last_uid > 0 && info.exists > 0 {
+            match conn.recent_uids_by_seq(info.exists, 30).await {
+                Ok(uids) => {
+                    let mut missing: Vec<u32> = uids.into_iter().filter(|u| *u > last_uid).collect();
+                    missing.sort_unstable();
+                    if !missing.is_empty() {
+                        tracing::info!("收件箱按序号发现新邮件 UID {:?}（游标 {last_uid}，服务器报 UIDNEXT {}）", missing, info.uidnext);
+                        extra_uids = Some(missing.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(","));
+                    }
+                }
+                Err(e) => tracing::warn!("按序号核对收件箱失败：{e}"),
+            }
+        }
+        // 新邮件的黑名单拦截只在收件箱进行：Gmail 的 All Mail / 标签文件夹里是同一封邮件的另一份 UID，
+        // 在那里再拦一次会重复写日志、重复计数。已发送、草稿、废纸篓、垃圾邮件里的邮件也不需要再拦。
+        let blockable = rf.role == FolderRole::Inbox;
+        let block_rules = if blockable { self.store.block_rules_for_account(account_id)? } else { Vec::new() };
+        // 第 38 节·收件规则：在黑名单之后判断（先屏蔽后规则），同样只作用于收件箱的新邮件
+        let mail_rules = if blockable { self.store.enabled_mail_rules_for_account(account_id)? } else { Vec::new() };
+        let mut to_block: Vec<(u32, BlockRule, StoredMessage)> = Vec::new();
+        let mut to_rule: Vec<(u32, MailRule, StoredMessage)> = Vec::new();
+        // 拦截或规则失败的最小 UID：游标不能越过它，否则这封邮件下次同步不会再被处理
+        let mut min_held_uid: Option<u32> = None;
+        let mut new_unseen: Vec<StoredMessage> = Vec::new();
+        if info.exists > 0 {
+          // 分批拉取、每批落盘：腾讯企业邮箱这类慢服务器每封头要 0.5–1 秒，
+          // 一次拉完会超时且前面拉到的全部作废；分批后用户能边收边看，中断了下次从游标续上。
+          let mut start = from;
+          loop {
+            let (set, last_batch) = crate::imap::header_batch(start, info.uidnext);
+            let mut headers = conn.fetch_headers_set(&set, from).await?;
+            if last_batch {
+                // 范围拉取漏掉的新邮件（见上面按序号核对），按 UID 单独拉，和范围结果合并处理
+                if let Some(extra) = extra_uids.take() {
+                    let got: HashSet<u32> = headers.iter().map(|h| h.uid).collect();
+                    let more = conn.fetch_headers_set(&extra, from).await?;
+                    let more: Vec<RemoteHeader> = more.into_iter().filter(|h| !got.contains(&h.uid)).collect();
+                    if !more.is_empty() {
+                        tracing::info!("按 UID 补拉到 {} 封新邮件", more.len());
+                    }
+                    headers.extend(more);
+                    headers.sort_by_key(|h| h.uid);
+                }
+            }
+            for h in &headers {
+                let mut stored = self.build_stored(account_id, &fid, h)?;
+                last_uid = last_uid.max(h.uid);
+                let existing = self.store.get_message_by_uid(&fid, h.uid)?;
+                // 第二轮·黑名单：新邮件信封在写入库、发通知之前判断，命中则不入库、不计未读、不通知
+                if existing.is_none() && !block_rules.is_empty() {
+                    if let Some(rule) = self.blocking_rule(&block_rules, &stored)? {
+                        min_held_uid = Some(min_held_uid.map_or(h.uid, |m| m.min(h.uid)));
+                        to_block.push((h.uid, rule, stored));
+                        continue;
+                    }
+                }
+                if existing.is_none() && !mail_rules.is_empty() {
+                    // 被屏蔽后恢复并保留的邮件不再被规则处理（与黑名单豁免一致）
+                    let allowed = match &stored.extra.message_id_header {
+                        Some(mid) => self.store.is_message_allowed(mid)?,
+                        None => false,
+                    };
+                    if !allowed {
+                        if let Some(rule) = rules::first_match(&mail_rules, &stored.summary.from, &stored.summary.subject).cloned() {
+                            min_held_uid = Some(min_held_uid.map_or(h.uid, |m| m.min(h.uid)));
+                            to_rule.push((h.uid, rule, stored));
+                            continue;
+                        }
+                    }
+                }
+                let merged = match existing {
+                    Some(mut old) => {
+                        // 保留本地字段：置顶、稍后、已有正文与附件。
+                        let s = stored.summary.clone();
+                        old.extra.from_all = stored.extra.from_all.clone();
+                        old.summary.seen = s.seen;
+                        old.summary.flagged = s.flagged;
+                        old.summary.answered = s.answered;
+                        old.summary.thread_id = s.thread_id;
+                        old.summary.date = s.date;
+                        old.summary.subject = s.subject;
+                        old.summary.from = s.from;
+                        old.summary.to = s.to;
+                        old.summary.cc = s.cc;
+                        old
+                    }
+                    None => {
+                        if let Some(mid) = stored.extra.message_id_header.clone() {
+                            if let Some((pinned, snooze)) = carry.get(&mid) {
+                                stored.summary.pinned = *pinned;
+                                stored.summary.snooze_until = *snooze;
+                            }
+                        }
+                        self.store.bump_contact(&stored.summary.from.email, stored.summary.from.name.as_deref())?;
+                        // 只提醒最近 6 小时内的：慢服务器首次同步中断后续传的旧邮件不该弹通知
+                        if !h.flags.seen && rf.role == FolderRole::Inbox && !first_sync && h.internal_date > now_ms() - 6 * 3_600_000 {
+                            new_unseen.push(stored.clone());
+                        }
+                        stored
+                    }
+                };
+                self.store.upsert_message(&merged)?;
+            }
+            if min_held_uid.is_none() && !headers.is_empty() {
+                self.store.update_folder_sync(&fid, info.uidvalidity, last_uid)?;
+                self.sink.emit(Event::Changed(ChangedEvent { account_id: account_id.into(), folder_ids: vec![fid.clone()] }));
+            }
+            if last_batch {
+                break;
+            }
+            start = start.saturating_add(crate::imap::FETCH_BATCH);
+          }
+        }
+        // 黑名单拦截与收件规则的服务器操作：必须在删除检测之前（此时仍选中该文件夹）
+        let mut held_failed: Option<u32> = None;
+        let blocked = if to_block.is_empty() {
+            0
+        } else {
+            let min_uid = to_block.iter().map(|(u, _, _)| *u).min();
+            match self.block_new_envelopes(conn, account_id, &rf.path, roles, to_block).await {
+                Some(n) => n,
+                None => {
+                    held_failed = min_uid;
+                    0
+                }
+            }
+        };
+        if !to_rule.is_empty() {
+            let failed = self.apply_new_mail_rules(conn, account_id, &rf.path, roles, known_paths, to_rule).await;
+            held_failed = min_opt(held_failed, failed);
+        }
+        if let Some(u) = held_failed {
+            // 失败的邮件仍在服务器收件箱：游标退回到它之前，下次同步重新处理
+            last_uid = last_uid.min(u.saturating_sub(1));
+        }
+        // 删除检测 + 标记刷新。exists 为 0 时也要执行：服务器清空文件夹后，本地残留的邮件必须清掉。
+        let remote_uids = conn.search_all_uids().await?;
+        let local = self.store.folder_uids(&fid)?;
+        let gone: Vec<String> = local.iter().filter(|(u, _)| !remote_uids.contains(u)).map(|(_, id)| id.clone()).collect();
+        self.store.delete_messages(&gone)?;
+        let mut recent: Vec<u32> = local.iter().filter(|(u, _)| remote_uids.contains(u)).map(|(u, _)| *u).collect();
+        let skip = recent.len().saturating_sub(FLAG_REFRESH_WINDOW);
+        recent.drain(..skip);
+        for (uid, flags) in conn.fetch_flags(&recent).await? {
+            if let Some(mut m) = self.store.get_message_by_uid(&fid, uid)? {
+                apply_flags(&mut m, flags);
+                self.store.upsert_message(&m)?;
+            }
+        }
+        self.store.update_folder_sync(&fid, info.uidvalidity, last_uid)?;
+        changed.push(fid.clone());
+        if !new_unseen.is_empty() && self.store_settings_notify() {
+            // 逐封通知用的摘要：按日期从新到旧取前 NEW_MAIL_ITEMS 封；latest 仍是其中最新的一封
+            let mut newest: Vec<MessageSummary> = new_unseen.iter().map(|m| m.summary.clone()).collect();
+            newest.sort_by(|a, b| b.date.cmp(&a.date));
+            if let Some(latest) = newest.first().cloned() {
+                newest.truncate(NEW_MAIL_ITEMS);
+                self.sink.emit(Event::NewMail(NewMailEvent {
+                    account_id: account_id.into(),
+                    count: new_unseen.len() as i64,
+                    latest,
+                    items: newest,
+                }));
+            }
+        }
+        Ok(blocked)
+    }
+
+    /// 命中的黑名单规则。豁免（恢复过且选择保留的）邮件不拦截。
+    fn blocking_rule(&self, rules: &[BlockRule], m: &StoredMessage) -> Result<Option<BlockRule>> {
+        if let Some(mid) = &m.extra.message_id_header {
+            if self.store.is_message_allowed(mid)? {
+                return Ok(None);
+            }
+        }
+        let emails = blocklist::addresses_of(&m.summary.from, &m.extra.from_all, &m.extra.sender, &m.extra.reply_to);
+        Ok(rules.iter().find(|r| blocklist::any_matches(&r.pattern, &emails)).cloned())
+    }
+
+    /// 对新拉到的被拦截邮件执行 blockAction（当前已选中源文件夹），成功后写拦截记录并累加命中次数。
+    /// 返回实际拦截的封数；服务器操作失败时返回 None，邮件仍留在服务器上，并发出 op-failed。
+    async fn block_new_envelopes(
+        &self,
+        conn: &mut ImapConn,
+        account_id: &str,
+        src_path: &str,
+        roles: &HashMap<FolderRole, String>,
+        items: Vec<(u32, BlockRule, StoredMessage)>,
+    ) -> Option<i64> {
+        let action = self.store.get_settings().map(|s| s.block_action).unwrap_or(BlockAction::Trash);
+        let uids: Vec<u32> = items.iter().map(|(u, _, _)| *u).collect();
+        match self.run_block_action(conn, src_path, action, &uids, roles).await {
+            Ok(dest) => {
+                let n = items.len() as i64;
+                self.record_blocks(account_id, action, dest, items.into_iter().map(|(_, r, m)| (r, m)));
+                Some(n)
+            }
+            Err(e) => {
+                self.sink.emit(Event::OpFailed(OpFailedEvent {
+                    message: format!("屏蔽处理失败，这些邮件仍在服务器收件箱中：{e}"),
+                }));
+                None
+            }
+        }
+    }
+
+    /// 在服务器上执行拦截动作。返回目标文件夹路径（彻底删除为 None）。
+    async fn run_block_action(
+        &self,
+        conn: &mut ImapConn,
+        src_path: &str,
+        action: BlockAction,
+        uids: &[u32],
+        roles: &HashMap<FolderRole, String>,
+    ) -> Result<Option<String>> {
+        let (role, fallback) = match action {
+            BlockAction::Delete => {
+                conn.check_expungeable(uids).await?;
+                conn.store_flag(uids, "\\Deleted", true).await?;
+                conn.expunge_uids(uids).await?;
+                return Ok(None);
+            }
+            BlockAction::Trash => (FolderRole::Trash, "Trash"),
+            BlockAction::Junk => (FolderRole::Junk, "Junk"),
+        };
+        let dest = match roles.get(&role) {
+            Some(p) => p.clone(),
+            None => {
+                // 服务器上没有该角色的文件夹：按默认名创建并订阅
+                if let Err(e) = conn.create(fallback).await {
+                    tracing::debug!("CREATE {fallback}：{e}");
+                }
+                let _ = conn.subscribe(fallback).await;
+                fallback.to_string()
+            }
+        };
+        if dest != src_path {
+            conn.move_uids(uids, &dest).await?;
+        }
+        Ok(Some(dest))
+    }
+
+    /// 写入拦截记录（只保留最近 1000 条在 store 内完成）并累加规则的命中次数。
+    fn record_blocks(&self, account_id: &str, action: BlockAction, dest: Option<String>, items: impl Iterator<Item = (BlockRule, StoredMessage)>) {
+        let now = now_ms();
+        let dest_fid = dest.map(|d| folder_id_of(account_id, &d));
+        for (rule, m) in items {
+            let entry = BlockLogEntry {
+                id: uuid::Uuid::new_v4().to_string(),
+                rule_id: rule.id.clone(),
+                account_id: account_id.into(),
+                from: m.summary.from.email.clone(),
+                subject: m.summary.subject.clone(),
+                date: m.summary.date,
+                action,
+                restored: false,
+                message_id_header: m.extra.message_id_header.clone(),
+                dest_folder_id: dest_fid.clone(),
+            };
+            let _ = self.store.insert_block_log(&entry, now);
+            let _ = self.store.bump_block_rule(&rule.id, now);
+        }
+    }
+
+    /// 收件规则在新邮件上执行（第 38 节）：按动作分组，每组一次批量 MOVE（标已读则 STORE \Seen）。
+    /// 移走的邮件不入本地库；标已读的邮件在服务器成功后按已读入库。返回失败邮件里最小的 UID（None = 全部成功）。
+    async fn apply_new_mail_rules(
+        &self,
+        conn: &mut ImapConn,
+        account_id: &str,
+        src_path: &str,
+        roles: &HashMap<FolderRole, String>,
+        known_paths: &HashSet<String>,
+        items: Vec<(u32, MailRule, StoredMessage)>,
+    ) -> Option<u32> {
+        let mut groups: BTreeMap<String, Vec<(u32, MailRule, StoredMessage)>> = BTreeMap::new();
+        for item in items {
+            groups.entry(rule_group_key(&item.1.action)).or_default().push(item);
+        }
+        let mut failed: Option<u32> = None;
+        for (_, group) in groups {
+            let action = group[0].1.action.clone();
+            let uids: Vec<u32> = group.iter().map(|(u, _, _)| *u).collect();
+            let res: Result<()> = match &action {
+                RuleAction::MarkRead => conn.store_flag(&uids, "\\Seen", true).await,
+                other => match self.rule_dest(conn, other, roles, known_paths).await {
+                    Ok(dest) if dest != src_path => conn.move_uids(&uids, &dest).await,
+                    Ok(_) => Ok(()),
+                    Err(e) => Err(e),
+                },
+            };
+            match res {
+                Ok(()) => {
+                    let now = now_ms();
+                    for (_, rule, mut m) in group {
+                        let _ = self.store.bump_mail_rule(&rule.id, 1, now);
+                        if matches!(action, RuleAction::MarkRead) {
+                            m.summary.seen = true;
+                            let _ = self.store.upsert_message(&m);
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("[{account_id}] 收件规则处理失败：{e}");
+                    self.sink.emit(Event::OpFailed(OpFailedEvent {
+                        message: format!("收件规则处理失败，这些邮件仍在服务器收件箱中：{e}"),
+                    }));
+                    failed = min_opt(failed, uids.iter().min().copied());
+                }
+            }
+        }
+        failed
+    }
+
+    /// 规则动作对应的服务器文件夹路径。用户文件夹不存在时创建；归档/废纸篓按角色找，找不到用默认名创建。
+    async fn rule_dest(
+        &self,
+        conn: &mut ImapConn,
+        action: &RuleAction,
+        roles: &HashMap<FolderRole, String>,
+        known_paths: &HashSet<String>,
+    ) -> Result<String> {
+        match action {
+            RuleAction::Folder { path } => {
+                if !known_paths.contains(path) {
+                    // 本地还不知道这个文件夹：先在服务器上创建（已存在则失败，忽略）
+                    if let Err(e) = conn.create(path).await {
+                        tracing::debug!("CREATE {path}：{e}");
+                    }
+                    let _ = conn.subscribe(path).await;
+                }
+                Ok(path.clone())
+            }
+            RuleAction::Archive => {
+                if let Some(p) = roles.get(&FolderRole::Archive).or_else(|| roles.get(&FolderRole::All)) {
+                    return Ok(p.clone());
+                }
+                if let Err(e) = conn.create(ARCHIVE_FOLDER_PATH).await {
+                    tracing::debug!("CREATE 归档：{e}");
+                }
+                let _ = conn.subscribe(ARCHIVE_FOLDER_PATH).await;
+                Ok(ARCHIVE_FOLDER_PATH.to_string())
+            }
+            RuleAction::Trash => {
+                if let Some(p) = roles.get(&FolderRole::Trash) {
+                    return Ok(p.clone());
+                }
+                if let Err(e) = conn.create("Trash").await {
+                    tracing::debug!("CREATE Trash：{e}");
+                }
+                let _ = conn.subscribe("Trash").await;
+                Ok("Trash".to_string())
+            }
+            RuleAction::MarkRead | RuleAction::NewFolder { .. } => Err(Error::msg("内部错误：这个动作不需要移动邮件")),
+        }
+    }
+
+    fn store_settings_notify(&self) -> bool {
+        self.store.get_settings().map(|s| s.notifications).unwrap_or(true)
+    }
+
+    /// 由服务器头部构造一条本地记录（不含正文）。
+    fn build_stored(&self, account_id: &str, folder_id: &str, h: &RemoteHeader) -> Result<StoredMessage> {
+        let ph = mime::parse_headers(&h.header);
+        let from = ph.from.first().cloned().unwrap_or_default();
+        let mut snippet_src = h.header.clone();
+        snippet_src.extend_from_slice(b"\r\n\r\n");
+        snippet_src.extend_from_slice(&h.text_head);
+        let body = mime::parse_body(&snippet_src);
+        let raw_text = body.text.clone().or_else(|| body.html.as_ref().map(|x| sanitize::html_to_text(x))).unwrap_or_default();
+        let snippet = mime::snippet_of(&raw_text);
+        let date = if ph.date > 0 { ph.date } else { h.internal_date };
+        let summary = MessageSummary {
+            id: message_id_of(folder_id, h.uid),
+            account_id: account_id.into(),
+            folder_id: folder_id.into(),
+            thread_id: format!("{account_id}|{}", thread_key(&ph)),
+            subject: ph.subject.clone(),
+            from,
+            to: ph.to.clone(),
+            cc: ph.cc.clone(),
+            date,
+            snippet,
+            seen: h.flags.seen,
+            flagged: h.flags.flagged,
+            pinned: false,
+            answered: h.flags.answered,
+            has_attachments: looks_multipart_mixed(&h.header),
+            snooze_until: None,
+            thread_count: 0,
+        };
+        Ok(StoredMessage {
+            summary,
+            uid: h.uid,
+            extra: DetailExtra {
+                from_all: ph.from.clone(),
+                sender: ph.sender,
+                reply_to: ph.reply_to,
+                bcc: ph.bcc,
+                message_id_header: ph.message_id,
+                in_reply_to: ph.in_reply_to,
+                references: ph.references,
+                ..Default::default()
+            },
+            body_raw: None,
+        })
+    }
+
+    /// 确保正文已下载并清洗存储（打开邮件时按需调用）。
+    pub(crate) async fn ensure_body(&self, id: &str) -> Result<StoredMessage> {
+        let m = self.store.get_message(id)?.ok_or_else(|| Error::msg("邮件不存在或已删除"))?;
+        if m.body_raw.is_some() || m.extra.text.is_some() {
+            return Ok(m);
+        }
+        let folder = self.store.get_folder(&m.summary.folder_id)?.ok_or_else(|| Error::msg("文件夹不存在"))?;
+        let acc = self.store.get_account(&m.summary.account_id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+        let cred = self.credential(&acc).await?;
+        let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+        conn.select(&folder.folder.path).await?;
+        let raw = conn.fetch_raw(m.uid).await?;
+        conn.logout().await;
+        self.store_body(m, &raw)
+    }
+
+    /// 把下载到的原文解析后存进本地（正文 HTML、纯文本、附件缓存）。
+    fn store_body(&self, mut m: StoredMessage, raw: &[u8]) -> Result<StoredMessage> {
+        let parsed = mime::parse_body(raw);
+        let dir = self.cache_dir.join(cache_key(&m.summary.id));
+        std::fs::create_dir_all(&dir)?;
+        let mut atts = Vec::new();
+        for a in &parsed.attachments {
+            let p = dir.join(a.index.to_string());
+            std::fs::write(&p, &a.data)?;
+            atts.push(Attachment {
+                id: a.index.to_string(),
+                filename: a.filename.clone(),
+                mime_type: a.mime_type.clone(),
+                size: a.data.len() as i64,
+                inline: a.inline,
+                content_id: a.content_id.clone(),
+            });
+        }
+        m.extra.attachments = atts;
+        m.extra.text = parsed.text.clone();
+        m.summary.has_attachments = m.extra.attachments.iter().any(|a| !a.inline);
+        // 原始 HTML 保存（未清洗），读取时再清洗；没有 HTML 则由文本生成。
+        m.body_raw = parsed.html.clone().or_else(|| parsed.text.as_ref().map(|t| sanitize::text_to_html(t)));
+        if m.extra.text.is_none() {
+            m.extra.text = m.body_raw.as_ref().map(|h| sanitize::html_to_text(h));
+        }
+        self.store.upsert_message(&m)?;
+        Ok(m)
+    }
+
+    fn cid_map(&self, m: &StoredMessage) -> HashMap<String, String> {
+        let mut map = HashMap::new();
+        let dir = self.cache_dir.join(cache_key(&m.summary.id));
+        for a in &m.extra.attachments {
+            if let Some(cid) = &a.content_id {
+                if let Ok(bytes) = std::fs::read(dir.join(&a.id)) {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    map.insert(cid.clone(), format!("data:{};base64,{}", a.mime_type, b64));
+                }
+            }
+        }
+        map
+    }
+
+    pub(crate) fn to_detail(&self, m: StoredMessage, allow_remote: bool) -> MessageDetail {
+        let (html, has_remote) = match &m.body_raw {
+            Some(raw) => {
+                let s = sanitize::sanitize_html(raw, &self.cid_map(&m), allow_remote);
+                (Some(s.html), s.has_remote_images)
+            }
+            None => (None, false),
+        };
+        MessageDetail {
+            summary: m.summary,
+            reply_to: m.extra.reply_to,
+            bcc: m.extra.bcc,
+            message_id_header: m.extra.message_id_header,
+            in_reply_to: m.extra.in_reply_to,
+            references: m.extra.references,
+            html,
+            text: m.extra.text,
+            has_remote_images: has_remote,
+            attachments: m.extra.attachments,
+        }
+    }
+
+    // ================= 查询 =================
+
+    pub fn list_messages(&self, q: &ListQuery) -> Result<ListResult> {
+        self.store.list_messages(q, now_ms())
+    }
+
+    /// 打开邮件：下载正文，按设置标为已读（服务器端同步）。
+    pub async fn get_message(self: &Arc<Self>, id: &str) -> Result<MessageDetail> {
+        let settings = self.store.get_settings()?;
+        let mut m = self.ensure_body(id).await?;
+        if settings.mark_read_on_open && !m.summary.seen {
+            self.apply_op(vec![id.to_string()], RemoteOp::Flag { flag: "\\Seen", add: true }, |m| m.summary.seen = true)?;
+            m = self.store.get_message(id)?.unwrap_or(m);
+        }
+        let allow = settings.load_remote_images == RemoteImagePolicy::Always;
+        Ok(self.to_detail(m, allow))
+    }
+
+    pub async fn get_thread(&self, thread_id: &str) -> Result<Vec<MessageDetail>> {
+        let msgs = self.store.messages_in_thread(thread_id)?;
+        // 阅读区也要遵守「始终显示图片」设置
+        let allow = self.store.get_settings()?.load_remote_images == RemoteImagePolicy::Always;
+        let mut out = Vec::new();
+        for m in msgs {
+            let id = m.summary.id.clone();
+            let full = self.ensure_body(&id).await.unwrap_or(m);
+            out.push(self.to_detail(full, allow));
+        }
+        Ok(out)
+    }
+
+    /// 第 15 节：原始 RFC822 邮件（BODY.PEEK[]，不缓存，导出时才取；不改已读状态）。
+    pub async fn get_raw_message(self: &Arc<Self>, id: &str) -> Result<Vec<u8>> {
+        let m = self.store.get_message(id)?.ok_or_else(|| Error::msg("邮件不存在或已删除"))?;
+        let folder = self.store.get_folder(&m.summary.folder_id)?.ok_or_else(|| Error::msg("文件夹不存在"))?;
+        let acc = self.store.get_account(&m.summary.account_id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+        let cred = self.credential(&acc).await?;
+        let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+        conn.select(&folder.folder.path).await?;
+        let raw = conn.fetch_raw(m.uid).await?;
+        conn.logout().await;
+        Ok(raw)
+    }
+
+    /// 第 15 节：导出为字节。format = "eml"（原文）或 "html"（独立 HTML，已清洗、不带远程图片）。
+    /// pdf 由前端打印存 PDF，不经过这里。
+    pub async fn export_message(self: &Arc<Self>, id: &str, format: &str) -> Result<Vec<u8>> {
+        match format {
+            "eml" => self.get_raw_message(id).await,
+            "html" => {
+                let m = self.ensure_body(id).await?;
+                let detail = self.to_detail(m, false);
+                Ok(crate::export::build_html_document(&detail).into_bytes())
+            }
+            _ => Err(Error::msg("不支持的导出格式")),
+        }
+    }
+
+    pub async fn load_remote_images(&self, id: &str) -> Result<String> {
+        let m = self.ensure_body(id).await?;
+        Ok(self.to_detail(m, true).html.unwrap_or_default())
+    }
+
+    pub fn search_contacts(&self, prefix: &str) -> Result<Vec<Address>> {
+        self.store.search_contacts(prefix, 8)
+    }
+
+    pub fn get_settings(&self) -> Result<Settings> {
+        self.store.get_settings()
+    }
+
+    pub fn set_settings(&self, s: Settings) -> Result<Settings> {
+        self.store.set_settings(&s)?;
+        Ok(s)
+    }
+
+    /// 是否保存过设置（菜单/界面语言首次启动时用系统语言）。
+    pub fn settings_saved(&self) -> Result<bool> {
+        self.store.settings_saved()
+    }
+
+    /// 附件元数据（文件名、类型、大小），不触发正文下载。
+    pub fn attachment_info(&self, message_id: &str, attachment_id: &str) -> Result<Attachment> {
+        let m = self.store.get_message(message_id)?.ok_or_else(|| Error::msg("邮件不存在"))?;
+        m.extra.attachments.into_iter().find(|a| a.id == attachment_id).ok_or_else(|| Error::msg("附件不存在"))
+    }
+
+    /// 附件的本地缓存路径（需先打开过邮件）。
+    pub fn attachment_path(&self, message_id: &str, attachment_id: &str) -> Result<PathBuf> {
+        let m = self.store.get_message(message_id)?.ok_or_else(|| Error::msg("邮件不存在"))?;
+        if !m.extra.attachments.iter().any(|a| a.id == attachment_id) {
+            return Err(Error::msg("附件不存在"));
+        }
+        let p = self.cache_dir.join(cache_key(message_id)).join(attachment_id);
+        if !p.exists() {
+            return Err(Error::msg("附件缓存缺失，请重新打开邮件后再试"));
+        }
+        Ok(p)
+    }
+
+    pub fn save_attachment(&self, message_id: &str, attachment_id: &str, dest: &Path) -> Result<()> {
+        let src = self.attachment_path(message_id, attachment_id)?;
+        std::fs::copy(src, dest)?;
+        Ok(())
+    }
+
+    // ================= 本地操作 + 乐观更新 =================
+
+    /// 先改本地并返回，远程操作在后台执行；失败则只回滚没成功的邮件并发 op-failed。
+    fn apply_op(self: &Arc<Self>, ids: Vec<String>, op: RemoteOp, local: impl Fn(&mut StoredMessage)) -> Result<()> {
+        self.apply_op_with(ids, op, local, None)
+    }
+
+    /// 同 apply_op；on_done 在远程操作结束时收到成功的邮件 id（只对第一个涉及的账号生效，调用方保证每次只涉及一个账号）。
+    fn apply_op_with(
+        self: &Arc<Self>,
+        ids: Vec<String>,
+        op: RemoteOp,
+        local: impl Fn(&mut StoredMessage),
+        on_done: Option<DoneFn>,
+    ) -> Result<()> {
+        let removes = matches!(op, RemoteOp::Move { .. } | RemoteOp::Expunge);
+        let mut snapshots: Vec<StoredMessage> = Vec::new();
+        let mut changed: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut remove_ids: Vec<String> = Vec::new();
+        for id in &ids {
+            if let Some(mut m) = self.store.get_message(id)? {
+                snapshots.push(m.clone());
+                changed.entry(m.summary.account_id.clone()).or_default().push(m.summary.folder_id.clone());
+                if removes {
+                    remove_ids.push(id.clone());
+                } else {
+                    local(&mut m);
+                    self.store.upsert_message(&m)?;
+                }
+            }
+        }
+        // 移动/删除：先把待执行的远程操作写入库（退出或崩溃后启动时重放），再删除本地行
+        let pending = if removes { self.persist_pending(&op, &snapshots)? } else { BTreeMap::new() };
+        if removes {
+            if let Err(e) = self.store.delete_messages(&remove_ids) {
+                for job_id in pending.values() {
+                    let _ = self.store.delete_pending_job(job_id);
+                }
+                return Err(e);
+            }
+        }
+        for (acc, mut folders) in changed.clone() {
+            folders.sort();
+            folders.dedup();
+            self.sink.emit(Event::Changed(ChangedEvent { account_id: acc, folder_ids: folders }));
+        }
+        self.enqueue_by_account(snapshots, op, &changed, on_done, &pending);
+        Ok(())
+    }
+
+    /// 远程移动/删除的待执行记录：每个账号一条 job，返回 账号 → job_id。
+    fn persist_pending(&self, op: &RemoteOp, snaps: &[StoredMessage]) -> Result<BTreeMap<String, String>> {
+        let code = encode_op(op).ok_or_else(|| Error::msg("这个远程操作不需要持久化"))?;
+        let mut per_acc: BTreeMap<String, Vec<StoredMessage>> = BTreeMap::new();
+        for s in snaps {
+            per_acc.entry(s.summary.account_id.clone()).or_default().push(s.clone());
+        }
+        let mut jobs: BTreeMap<String, String> = BTreeMap::new();
+        for (acc, rows) in per_acc {
+            let job_id = uuid::Uuid::new_v4().to_string();
+            if let Err(e) = self.store.put_pending_job(&job_id, &acc, &code, &rows, now_ms()) {
+                for j in jobs.values() {
+                    let _ = self.store.delete_pending_job(j);
+                }
+                return Err(e);
+            }
+            jobs.insert(acc, job_id);
+        }
+        Ok(jobs)
+    }
+
+    /// 启动时重放上次退出前没有完成的远程移动/删除。这些邮件的本地行已经删了，不重放的话服务器上的邮件会从应用里消失。
+    fn resume_pending(self: &Arc<Self>) {
+        for PendingJob { job_id, account_id, op, rows } in self.store.list_pending_jobs().unwrap_or_default() {
+            let account_exists = matches!(self.store.get_account(&account_id), Ok(Some(_)));
+            let Some(op) = decode_op(&op).filter(|_| account_exists) else {
+                let _ = self.store.delete_pending_job(&job_id);
+                continue;
+            };
+            let mut changed = BTreeMap::new();
+            changed.insert(account_id.clone(), rows.iter().map(|r| r.summary.folder_id.clone()).collect());
+            self.enqueue_remote(
+                &account_id,
+                RemoteJob { snaps: rows, op, changed, on_done: None, pending_id: Some(job_id), barrier: None },
+            );
+        }
+    }
+
+    /// 等这个账号队列里已经排队的远程操作全部执行完（撤销前使用）。
+    pub(crate) async fn wait_remote_idle(&self, account_id: &str) {
+        let tx = self.remote_queues.lock().unwrap().get(account_id).cloned();
+        let Some(tx) = tx else { return };
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let job = RemoteJob {
+            snaps: Vec::new(),
+            op: RemoteOp::Expunge,
+            changed: BTreeMap::new(),
+            on_done: None,
+            pending_id: None,
+            barrier: Some(done_tx),
+        };
+        if tx.send(job).is_ok() {
+            let _ = done_rx.await;
+        }
+    }
+
+    /// 按账号把操作放进对应的队列（同一账号严格按提交顺序执行）。
+    fn enqueue_by_account(
+        self: &Arc<Self>,
+        snapshots: Vec<StoredMessage>,
+        op: RemoteOp,
+        changed: &BTreeMap<String, Vec<String>>,
+        mut on_done: Option<DoneFn>,
+        pending: &BTreeMap<String, String>,
+    ) {
+        let mut per_acc: BTreeMap<String, Vec<StoredMessage>> = BTreeMap::new();
+        for s in snapshots {
+            per_acc.entry(s.summary.account_id.clone()).or_default().push(s);
+        }
+        for (acc, snaps) in per_acc {
+            let mut sub = BTreeMap::new();
+            if let Some(f) = changed.get(&acc) {
+                sub.insert(acc.clone(), f.clone());
+            }
+            let pending_id = pending.get(&acc).cloned();
+            self.enqueue_remote(&acc, RemoteJob { snaps, op: op.clone(), changed: sub, on_done: on_done.take(), pending_id, barrier: None });
+        }
+    }
+
+    fn enqueue_remote(self: &Arc<Self>, account_id: &str, job: RemoteJob) {
+        let mut queues = self.remote_queues.lock().unwrap();
+        let tx = queues.entry(account_id.to_string()).or_insert_with(|| {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<RemoteJob>();
+            let me = self.clone();
+            tokio::spawn(async move {
+                while let Some(job) = rx.recv().await {
+                    me.finish_remote(job).await;
+                }
+            });
+            tx
+        });
+        let _ = tx.send(job);
+    }
+
+    /// 后台执行远程操作。失败时只回滚没有成功、且之后没有新的本地修改的邮件；已经成功的移动/删除保持不变。
+    async fn finish_remote(&self, mut job: RemoteJob) {
+        if let Some(barrier) = job.barrier.take() {
+            let _ = barrier.send(());
+            return;
+        }
+        let (done, res) = self.run_remote(&job.snaps, &job.op).await;
+        if let Some(cb) = job.on_done.take() {
+            cb(done.clone());
+        }
+        if let Err(e) = res {
+            for s in &job.snaps {
+                if !done.contains(&s.summary.id) && self.should_roll_back(s, &job.op) {
+                    let _ = self.store.upsert_message(s);
+                }
+            }
+            self.sink.emit(Event::OpFailed(OpFailedEvent { message: e.to_string() }));
+            for (acc, folders) in job.changed {
+                let mut f = folders;
+                f.sort();
+                f.dedup();
+                self.sink.emit(Event::Changed(ChangedEvent { account_id: acc.clone(), folder_ids: f }));
+                self.sync_now(Some(&acc));
+            }
+        }
+        // 成功的已经在服务器上完成；失败的上面已经回滚到本地。两种情况都不再需要待执行记录。
+        if let Some(id) = job.pending_id.take() {
+            let _ = self.store.delete_pending_job(&id);
+        }
+    }
+
+    /// 回滚前确认本地状态仍是这次操作写入的值：若用户之后又做了新的修改，回滚会覆盖新状态，因此跳过。
+    fn should_roll_back(&self, snap: &StoredMessage, op: &RemoteOp) -> bool {
+        match self.store.get_message(&snap.summary.id) {
+            Ok(Some(cur)) => match op {
+                RemoteOp::Flag { flag, add } => {
+                    let now = match *flag {
+                        "\\Seen" => cur.summary.seen,
+                        "\\Flagged" => cur.summary.flagged,
+                        "\\Answered" => cur.summary.answered,
+                        _ => *add,
+                    };
+                    now == *add
+                }
+                _ => false,
+            },
+            // 移动/删除：本地行已被删除，回滚时才恢复
+            Ok(None) => matches!(op, RemoteOp::Move { .. } | RemoteOp::Expunge),
+            Err(_) => false,
+        }
+    }
+
+    /// 返回 (成功的邮件 id 集合, 第一个错误)。一个账号失败不影响其他账号。
+    async fn run_remote(&self, snaps: &[StoredMessage], op: &RemoteOp) -> (HashSet<String>, Result<()>) {
+        let mut done = HashSet::new();
+        let mut by_account: BTreeMap<String, BTreeMap<String, Vec<&StoredMessage>>> = BTreeMap::new();
+        for s in snaps {
+            by_account
+                .entry(s.summary.account_id.clone())
+                .or_default()
+                .entry(s.summary.folder_id.clone())
+                .or_default()
+                .push(s);
+        }
+        let mut first_err: Option<Error> = None;
+        for (acc_id, folders) in by_account {
+            if let Err(e) = self.run_remote_account(&acc_id, folders, op, &mut done).await {
+                first_err.get_or_insert(e);
+            }
+        }
+        (done, match first_err {
+            Some(e) => Err(e),
+            None => Ok(()),
+        })
+    }
+
+    async fn run_remote_account(
+        &self,
+        acc_id: &str,
+        folders: BTreeMap<String, Vec<&StoredMessage>>,
+        op: &RemoteOp,
+        done: &mut HashSet<String>,
+    ) -> Result<()> {
+        let acc = self.store.get_account(acc_id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+        let cred = self.credential(&acc).await?;
+        let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+        let res = self.run_remote_folders(&mut conn, acc_id, folders, op, done).await;
+        conn.logout().await;
+        self.sync_now(Some(acc_id));
+        res
+    }
+
+    async fn run_remote_folders(
+        &self,
+        conn: &mut ImapConn,
+        acc_id: &str,
+        folders: BTreeMap<String, Vec<&StoredMessage>>,
+        op: &RemoteOp,
+        done: &mut HashSet<String>,
+    ) -> Result<()> {
+        for (fid, msgs) in folders {
+            let path = self.store.get_folder(&fid)?.map(|f| f.folder.path).unwrap_or_else(|| "INBOX".into());
+            let uids: Vec<u32> = msgs.iter().map(|m| m.uid).collect();
+            conn.select(&path).await?;
+            match op {
+                RemoteOp::Flag { flag, add } => conn.store_flag(&uids, flag, *add).await?,
+                RemoteOp::Move { target } => {
+                    let dest = self.resolve_target(conn, acc_id, target).await?;
+                    if dest != path {
+                        // 分批移动：每批成功后立即记入 done，失败时只回滚没有成功的那部分
+                        for chunk in msgs.chunks(MOVE_BATCH) {
+                            let batch: Vec<u32> = chunk.iter().map(|m| m.uid).collect();
+                            conn.move_uids(&batch, &dest).await?;
+                            done.extend(chunk.iter().map(|m| m.summary.id.clone()));
+                        }
+                    }
+                }
+                RemoteOp::Expunge => {
+                    conn.store_flag(&uids, "\\Deleted", true).await?;
+                    conn.expunge_uids(&uids).await?;
+                }
+            }
+            done.extend(msgs.iter().map(|m| m.summary.id.clone()));
+        }
+        Ok(())
+    }
+
+    /// 解析移动目标：按账号分别解析（不同账号的文件夹名可能不同）。
+    /// 角色文件夹不存在时在服务器创建默认名并订阅，使网页端和手机端也能看到。
+    async fn resolve_target(&self, conn: &mut ImapConn, acc_id: &str, t: &Target) -> Result<String> {
+        match t {
+            Target::Path(p) => Ok(p.clone()),
+            Target::Role { roles, fallback } => {
+                let folders = self.store.list_folders(Some(acc_id))?;
+                for r in roles.iter() {
+                    if let Some(f) = folders.iter().find(|f| f.role == *r) {
+                        return Ok(f.path.clone());
+                    }
+                }
+                if let Err(e) = conn.create(fallback).await {
+                    // 已存在时服务器会报错，这是正常情况
+                    tracing::debug!("CREATE {fallback}：{e}");
+                }
+                let _ = conn.subscribe(fallback).await;
+                Ok(fallback.to_string())
+            }
+        }
+    }
+
+    /// 按角色找路径：归档优先 Archive，其次 All。
+    fn role_folder_path(&self, account_id: &str, roles: &[FolderRole]) -> Result<Option<String>> {
+        let folders = self.store.list_folders(Some(account_id))?;
+        for r in roles {
+            if let Some(f) = folders.iter().find(|f| f.role == *r) {
+                return Ok(Some(f.path.clone()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// 按账号分组（统一收件箱可能混选多个账号的邮件，各账号的目标文件夹不同）。
+    fn group_by_account(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<String>>> {
+        let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for id in ids {
+            if let Some(m) = self.store.get_message(id)? {
+                out.entry(m.summary.account_id.clone()).or_default().push(id.clone());
+            }
+        }
+        if out.is_empty() {
+            return Err(Error::msg("没有选中邮件"));
+        }
+        Ok(out)
+    }
+
+    pub fn set_seen(self: &Arc<Self>, ids: Vec<String>, seen: bool) -> Result<()> {
+        self.apply_op(ids, RemoteOp::Flag { flag: "\\Seen", add: seen }, move |m| m.summary.seen = seen)
+    }
+
+    pub fn set_flagged(self: &Arc<Self>, ids: Vec<String>, flagged: bool) -> Result<()> {
+        self.apply_op(ids, RemoteOp::Flag { flag: "\\Flagged", add: flagged }, move |m| m.summary.flagged = flagged)
+    }
+
+    /// 置顶只是本地标记，不同步服务器。
+    pub fn set_pinned(self: &Arc<Self>, ids: Vec<String>, pinned: bool) -> Result<()> {
+        for id in ids {
+            if let Some(mut m) = self.store.get_message(&id)? {
+                m.summary.pinned = pinned;
+                self.store.upsert_message(&m)?;
+                self.sink.emit(Event::Changed(ChangedEvent { account_id: m.summary.account_id.clone(), folder_ids: vec![m.summary.folder_id.clone()] }));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn move_messages(self: &Arc<Self>, ids: Vec<String>, folder_id: &str) -> Result<()> {
+        let folder = self.store.get_folder(folder_id)?.ok_or_else(|| Error::msg("目标文件夹不存在"))?;
+        for acc in self.group_by_account(&ids)?.into_keys() {
+            if acc != folder.folder.account_id {
+                return Err(Error::msg("不能把其他账号的邮件移动到这个文件夹"));
+            }
+        }
+        self.apply_op(ids, RemoteOp::Move { target: Target::Path(folder.folder.path) }, |_| {})
+    }
+
+    /// 按角色移动：每个账号分别解析目标文件夹。
+    fn move_by_role(self: &Arc<Self>, ids: Vec<String>, roles: &'static [FolderRole], fallback: &'static str) -> Result<()> {
+        for (_acc, group) in self.group_by_account(&ids)? {
+            self.apply_op(group, RemoteOp::Move { target: Target::Role { roles, fallback } }, |_| {})?;
+        }
+        Ok(())
+    }
+
+    /// 归档（第二轮）：移出收件箱，表示「处理完了」。目标文件夹按账号查找，找不到则在服务器创建「归档」。
+    /// 返回撤销 token（60 秒内可用 `undo_move` 移回）；没有邮件被移动时 undo_token 为 None。
+    pub async fn archive(self: &Arc<Self>, ids: Vec<String>) -> Result<MoveResult> {
+        let token = uuid::Uuid::new_v4().to_string();
+        let mut rows: Vec<UndoRow> = Vec::new();
+        let mut plans: Vec<(Vec<String>, String)> = Vec::new();
+        let mut moved: i64 = 0;
+        for (acc_id, group) in self.group_by_account(&ids)? {
+            let acc = self.store.get_account(&acc_id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+            let dest = self.ensure_archive_folder(&acc).await?;
+            let dest_fid = folder_id_of(&acc_id, &dest);
+            let mut movable = Vec::new();
+            for id in group {
+                let Some(m) = self.store.get_message(&id)? else { continue };
+                if m.summary.folder_id == dest_fid {
+                    continue; // 已经在归档里
+                }
+                rows.push(UndoRow {
+                    message_id: id.clone(),
+                    account_id: acc_id.clone(),
+                    from_folder_id: m.summary.folder_id.clone(),
+                    dest_folder_id: dest_fid.clone(),
+                    message_id_header: m.extra.message_id_header.clone(),
+                });
+                movable.push(id);
+            }
+            if !movable.is_empty() {
+                moved += movable.len() as i64;
+                plans.push((movable, dest));
+            }
+        }
+        if moved == 0 {
+            return Ok(MoveResult { undo_token: None, moved: 0 });
+        }
+        self.store.put_undo_moves(&token, &rows, now_ms())?;
+        for (ids, dest) in plans {
+            self.apply_op(ids, RemoteOp::Move { target: Target::Path(dest) }, |_| {})?;
+        }
+        Ok(MoveResult { undo_token: Some(token), moved })
+    }
+
+    /// 按日期批量归档的统计（第三轮）：列表视图 + 日期范围，不分页。
+    pub fn count_by_date(&self, mailbox: &MailboxRef, range: &DateRange) -> Result<DateCount> {
+        check_date_range(range)?;
+        self.store.count_by_date(mailbox, range, &self.local_archive_folder_ids()?)
+    }
+
+    /// 每个账号本地已知的归档目标文件夹 id（顺序与 `ensure_archive_folder` 的本地查找一致：\Archive 优先，其次 \All）。
+    /// 已经在这些文件夹里的邮件不参与按日期归档，统计和归档都要排除，两边的范围才一致。
+    fn local_archive_folder_ids(&self) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for acc in self.store.list_accounts()? {
+            let local = self.store.list_folders(Some(&acc.id))?;
+            let dest = local
+                .iter()
+                .find(|f| f.role == FolderRole::Archive)
+                .or_else(|| local.iter().find(|f| f.role == FolderRole::All));
+            if let Some(f) = dest {
+                out.push(f.id.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// 按日期批量归档（第三轮）：范围与 `count_by_date` 一致，不受分页限制。
+    /// 按账号分组；每个账号的目标文件夹解析与 `archive` 相同。一个 token 覆盖全部邮件。
+    /// 某账号找不到/创建不了归档文件夹时跳过该账号（发 op-failed），其余账号照常归档；全部失败则返回该错误。
+    /// 远程移动按批进行，失败只回滚没有成功的那一批（见 `run_remote_folders`）。
+    pub async fn archive_by_date(self: &Arc<Self>, mailbox: &MailboxRef, range: &DateRange) -> Result<MoveResult> {
+        check_date_range(range)?;
+        let excluded = self.local_archive_folder_ids()?;
+        let mut by_acc: BTreeMap<String, Vec<StoredMessage>> = BTreeMap::new();
+        for m in self.store.messages_by_date(mailbox, range, &excluded)? {
+            by_acc.entry(m.summary.account_id.clone()).or_default().push(m);
+        }
+        let mut rows: Vec<UndoRow> = Vec::new();
+        let mut plans: Vec<(Vec<String>, String)> = Vec::new();
+        let mut first_err: Option<Error> = None;
+        for (acc_id, msgs) in by_acc {
+            let acc = match self.store.get_account(&acc_id)? {
+                Some(a) => a,
+                None => continue,
+            };
+            let dest = match self.ensure_archive_folder(&acc).await {
+                Ok(d) => d,
+                Err(e) => {
+                    self.sink.emit(Event::OpFailed(OpFailedEvent { message: e.to_string() }));
+                    first_err.get_or_insert(e);
+                    continue;
+                }
+            };
+            let dest_fid = folder_id_of(&acc_id, &dest);
+            let mut ids = Vec::new();
+            for m in msgs {
+                if m.summary.folder_id == dest_fid {
+                    continue; // 已经在归档里
+                }
+                rows.push(UndoRow {
+                    message_id: m.summary.id.clone(),
+                    account_id: acc_id.clone(),
+                    from_folder_id: m.summary.folder_id.clone(),
+                    dest_folder_id: dest_fid.clone(),
+                    message_id_header: m.extra.message_id_header.clone(),
+                });
+                ids.push(m.summary.id.clone());
+            }
+            if !ids.is_empty() {
+                plans.push((ids, dest));
+            }
+        }
+        if rows.is_empty() {
+            return match first_err {
+                Some(e) => Err(e),
+                None => Ok(MoveResult { undo_token: None, moved: 0 }),
+            };
+        }
+        let token = uuid::Uuid::new_v4().to_string();
+        self.store.put_undo_moves(&token, &rows, now_ms())?;
+        let moved = rows.len() as i64;
+        for (ids, dest) in plans {
+            self.apply_op(ids, RemoteOp::Move { target: Target::Path(dest) }, |_| {})?;
+        }
+        Ok(MoveResult { undo_token: Some(token), moved })
+    }
+
+    /// 找归档目标文件夹：本地已知的 \Archive/「归档」→ \All（Gmail，归档即移出收件箱）→ 服务器上已有的同类文件夹 → 创建「归档」并订阅。
+    async fn ensure_archive_folder(&self, acc: &Account) -> Result<String> {
+        let local = self.store.list_folders(Some(&acc.id))?;
+        if let Some(f) = local.iter().find(|f| f.role == FolderRole::Archive) {
+            return Ok(f.path.clone());
+        }
+        if let Some(f) = local.iter().find(|f| f.role == FolderRole::All) {
+            return Ok(f.path.clone());
+        }
+        // 本地文件夹列表可能还没同步过：先问服务器
+        let cred = self.credential(acc).await?;
+        let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+        let remote = conn.list_folders().await?;
+        let existing = remote
+            .iter()
+            .find(|f| f.selectable && f.role == FolderRole::Archive)
+            .or_else(|| remote.iter().find(|f| f.selectable && f.role == FolderRole::All))
+            .map(|f| f.path.clone());
+        let path = match existing {
+            Some(p) => p,
+            None => {
+                if let Err(e) = conn.create(ARCHIVE_FOLDER_PATH).await {
+                    // 创建失败时再确认一次：可能是并发时已经存在
+                    let exists = conn.list_folders().await.map(|v| v.iter().any(|f| f.path == ARCHIVE_FOLDER_PATH)).unwrap_or(false);
+                    if !exists {
+                        conn.logout().await;
+                        return Err(Error::msg(format!(
+                            "归档失败：没有找到归档文件夹，在服务器上创建「归档」也失败了：{e}"
+                        )));
+                    }
+                }
+                let _ = conn.subscribe(ARCHIVE_FOLDER_PATH).await;
+                self.store.put_folder(&FolderRow {
+                    folder: Folder {
+                        id: folder_id_of(&acc.id, ARCHIVE_FOLDER_PATH),
+                        account_id: acc.id.clone(),
+                        name: "归档".into(),
+                        path: ARCHIVE_FOLDER_PATH.into(),
+                        role: FolderRole::Archive,
+                        unread: 0,
+                        total: 0,
+                    },
+                    uidvalidity: None,
+                    last_uid: 0,
+                })?;
+                self.sink.emit(Event::Changed(ChangedEvent {
+                    account_id: acc.id.clone(),
+                    folder_ids: vec![folder_id_of(&acc.id, ARCHIVE_FOLDER_PATH)],
+                }));
+                ARCHIVE_FOLDER_PATH.to_string()
+            }
+        };
+        conn.logout().await;
+        Ok(path)
+    }
+
+    /// 撤销归档：按 token 把邮件从归档移回原文件夹。超过 60 秒或 token 不存在则报错。
+    /// 邮件在归档里的 UID 已变，所以按 Message-ID 在服务器上查找。
+    pub async fn undo_move(self: &Arc<Self>, token: &str) -> Result<()> {
+        let rows = self.store.get_undo_moves(token, now_ms())?;
+        if rows.is_empty() {
+            return Err(Error::msg("撤销时间已过，请到「归档」里手动移回"));
+        }
+        // 账号 → (归档路径, 原路径) → 要移回的 Message-ID
+        let mut plan: BTreeMap<String, BTreeMap<(String, String), Vec<String>>> = BTreeMap::new();
+        let mut unlocatable = 0usize;
+        let mut located = 0usize;
+        for r in &rows {
+            let Some(mid) = r.message_id_header.clone() else {
+                unlocatable += 1;
+                continue;
+            };
+            located += 1;
+            let dest = strip_folder_prefix(&r.account_id, &r.dest_folder_id);
+            let from = strip_folder_prefix(&r.account_id, &r.from_folder_id);
+            plan.entry(r.account_id.clone()).or_default().entry((dest, from)).or_default().push(mid);
+        }
+        if plan.is_empty() {
+            // 所有邮件都没有 Message-ID，无法在服务器上定位：报明确原因，并丢弃 token（否则每次撤销都是同样的错误）
+            self.store.delete_undo_moves(token)?;
+            return Err(Error::msg(format!(
+                "这{unlocatable}封邮件没有 Message-ID，无法在服务器上定位，请到「归档」里手动移回"
+            )));
+        }
+        // 归档的远程移动可能还在队列里分批执行：先等它们做完，否则只会撤销到其中一部分，之后才移入的邮件就撤不回了
+        let accounts: Vec<String> = plan.keys().cloned().collect();
+        for acc_id in &accounts {
+            self.wait_remote_idle(acc_id).await;
+        }
+        let mut restored = 0usize;
+        for (acc_id, groups) in plan {
+            let acc = self.store.get_account(&acc_id)?.ok_or_else(|| Error::msg("找不到这个账号，可能已被删除"))?;
+            let cred = self.credential(&acc).await?;
+            let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+            for ((dest, from), mids) in groups {
+                if conn.select(&dest).await.is_err() {
+                    continue;
+                }
+                let mut uids: Vec<u32> = Vec::new();
+                for chunk in mids.chunks(SEARCH_BATCH) {
+                    uids.extend(conn.search_uids_by_message_ids(chunk).await?.into_iter());
+                }
+                uids.sort_unstable();
+                uids.dedup();
+                if !uids.is_empty() {
+                    conn.move_uids(&uids, &from).await?;
+                    restored += uids.len();
+                }
+            }
+            conn.logout().await;
+            self.sync_now(Some(&acc_id));
+        }
+        if restored == 0 {
+            return Err(Error::msg("这些邮件已不在归档中，无法撤销"));
+        }
+        // 没有移回的邮件（没有 Message-ID，或在归档里已找不到）：撤销 token 会被删除，必须告诉用户，不能静默成功
+        let missing = located.saturating_sub(restored);
+        if unlocatable > 0 || missing > 0 {
+            let mut parts = Vec::new();
+            if unlocatable > 0 {
+                parts.push(format!("{unlocatable} 封没有 Message-ID，无法在服务器上定位"));
+            }
+            if missing > 0 {
+                parts.push(format!("{missing} 封在归档里已找不到"));
+            }
+            self.sink.emit(Event::OpFailed(OpFailedEvent {
+                message: format!("撤销不完整：{}，请到「归档」里手动移回", parts.join("；")),
+            }));
+        }
+        self.store.delete_undo_moves(token)?;
+        Ok(())
+    }
+
+    /// 删除：废纸篓里的彻底删除，否则移到废纸篓。
+    pub fn trash(self: &Arc<Self>, ids: Vec<String>) -> Result<()> {
+        let mut in_trash = Vec::new();
+        let mut others = Vec::new();
+        for id in ids {
+            match self.store.get_message(&id)? {
+                Some(m) if self.folder_role(&m.summary.folder_id)? == FolderRole::Trash => in_trash.push(id),
+                Some(_) => others.push(id),
+                None => {}
+            }
+        }
+        if !others.is_empty() {
+            self.move_by_role(others, &[FolderRole::Trash], "Trash")?;
+        }
+        if !in_trash.is_empty() {
+            self.apply_op(in_trash, RemoteOp::Expunge, |_| {})?;
+        }
+        Ok(())
+    }
+
+    pub fn mark_spam(self: &Arc<Self>, ids: Vec<String>) -> Result<()> {
+        self.move_by_role(ids, &[FolderRole::Junk], "Junk")
+    }
+
+    pub fn snooze(self: &Arc<Self>, ids: Vec<String>, until: i64) -> Result<()> {
+        for id in ids {
+            if let Some(mut m) = self.store.get_message(&id)? {
+                m.summary.snooze_until = Some(until);
+                self.store.upsert_message(&m)?;
+                self.sink.emit(Event::Changed(ChangedEvent { account_id: m.summary.account_id.clone(), folder_ids: vec![m.summary.folder_id.clone()] }));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn unsnooze(self: &Arc<Self>, ids: Vec<String>) -> Result<()> {
+        for id in ids {
+            if let Some(mut m) = self.store.get_message(&id)? {
+                m.summary.snooze_until = None;
+                self.store.upsert_message(&m)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn folder_role(&self, folder_id: &str) -> Result<FolderRole> {
+        Ok(self.store.get_folder(folder_id)?.map(|f| f.folder.role).unwrap_or(FolderRole::Other))
+    }
+
+    async fn snooze_loop(self: Arc<Self>) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            self.run_snooze_once(now_ms()).await;
+        }
+    }
+
+    /// 处理到期的稍后提醒：回到收件箱顶部、置为未读（本地 + 服务器）。返回处理条数。
+    pub async fn run_snooze_once(self: &Arc<Self>, now: i64) -> usize {
+        let due = match self.store.take_due_snoozes(now) {
+            Ok(d) => d,
+            Err(_) => return 0,
+        };
+        if due.is_empty() {
+            return 0;
+        }
+        let ids: Vec<String> = due.iter().map(|d| d.0.clone()).collect();
+        for id in &ids {
+            if let Ok(Some(mut m)) = self.store.get_message(id) {
+                m.summary.snooze_until = None;
+                m.summary.seen = false;
+                m.summary.date = now;
+                let _ = self.store.upsert_message(&m);
+            }
+        }
+        let _ = self.apply_op_remote_only(ids.clone(), RemoteOp::Flag { flag: "\\Seen", add: false });
+        self.sink.emit(Event::Changed(ChangedEvent { account_id: due[0].3.clone(), folder_ids: due.iter().map(|d| d.1.clone()).collect() }));
+        ids.len()
+    }
+
+    /// 只做远程操作（本地已经改好）。
+    fn apply_op_remote_only(self: &Arc<Self>, ids: Vec<String>, op: RemoteOp) -> Result<()> {
+        let mut snaps = Vec::new();
+        for id in &ids {
+            if let Some(m) = self.store.get_message(id)? {
+                snaps.push(m);
+            }
+        }
+        self.enqueue_by_account(snaps, op, &BTreeMap::new(), None, &BTreeMap::new());
+        Ok(())
+    }
+
+    // ================= 黑名单（第二轮） =================
+
+    // ================= 收件规则（第 38 节） =================
+
+    pub fn list_rules(&self) -> Result<Vec<MailRule>> {
+        self.store.list_mail_rules()
+    }
+
+    /// 新建收件规则。apply_existing 时同时处理范围内已收到的收件箱邮件（本地立即生效，服务器后台执行）。
+    pub async fn add_rule(
+        self: &Arc<Self>,
+        conditions: RuleConditions,
+        action: RuleAction,
+        account_id: Option<Id>,
+        apply_existing: bool,
+    ) -> Result<RuleSaveResult> {
+        self.check_account(account_id.as_deref())?;
+        let conditions = rules::normalize_conditions(&conditions)?;
+        let action = self.prepare_rule_action(&action, account_id.as_deref()).await?;
+        let rule = MailRule {
+            id: uuid::Uuid::new_v4().to_string(),
+            conditions,
+            action,
+            account_id,
+            enabled: true,
+            created_at: now_ms(),
+            hits: 0,
+            last_hit_at: None,
+        };
+        self.store.insert_mail_rule(&rule)?;
+        let affected = if apply_existing { self.apply_rule_to_existing(&rule).await? as i64 } else { 0 };
+        Ok(RuleSaveResult { rule, affected })
+    }
+
+    /// 修改收件规则（条件、动作、范围、启用状态）。命中次数保留。
+    pub async fn update_rule(self: &Arc<Self>, rule: MailRule, apply_existing: bool) -> Result<RuleSaveResult> {
+        let old = self.store.get_mail_rule(&rule.id)?.ok_or_else(|| Error::msg("找不到这条收件规则，可能已被删除"))?;
+        self.check_account(rule.account_id.as_deref())?;
+        let conditions = rules::normalize_conditions(&rule.conditions)?;
+        let action = self.prepare_rule_action(&rule.action, rule.account_id.as_deref()).await?;
+        let updated = MailRule { conditions, action, account_id: rule.account_id.clone(), enabled: rule.enabled, ..old };
+        if !self.store.update_mail_rule(&updated)? {
+            return Err(Error::msg("找不到这条收件规则，可能已被删除"));
+        }
+        let affected = if apply_existing { self.apply_rule_to_existing(&updated).await? as i64 } else { 0 };
+        Ok(RuleSaveResult { rule: updated, affected })
+    }
+
+    /// 删除规则。已经移走的邮件不会移回。
+    pub fn remove_rule(&self, rule_id: &str) -> Result<()> {
+        if self.store.delete_mail_rule(rule_id)? {
+            Ok(())
+        } else {
+            Err(Error::msg("找不到这条收件规则，可能已被删除"))
+        }
+    }
+
+    /// 「同时处理已收到的 N 封」的 N：收件箱里现有的、符合条件的邮件数（范围同 add_rule）。
+    pub fn preview_rule(&self, conditions: &RuleConditions, account_id: Option<&str>) -> Result<i64> {
+        self.check_account(account_id)?;
+        let c = rules::normalize_conditions(conditions)?;
+        Ok(self.matching_inbox_messages(&c, account_id)?.len() as i64)
+    }
+
+    /// 收件箱里符合条件的邮件（account_id 为 None = 所有账号）。
+    fn matching_inbox_messages(&self, c: &RuleConditions, account_id: Option<&str>) -> Result<Vec<StoredMessage>> {
+        Ok(self
+            .store
+            .live_messages_with_role(account_id)?
+            .into_iter()
+            .filter(|(_, role)| *role == FolderRole::Inbox)
+            .map(|(m, _)| m)
+            .filter(|m| rules::matches(c, &m.summary.from, &m.summary.subject))
+            .collect())
+    }
+
+    /// 「同时处理已收到的」：按规则动作对现有邮件做远程操作。返回符合条件的封数。
+    async fn apply_rule_to_existing(self: &Arc<Self>, rule: &MailRule) -> Result<usize> {
+        let targets = self.matching_inbox_messages(&rule.conditions, rule.account_id.as_deref())?;
+        if targets.is_empty() {
+            return Ok(0);
+        }
+        let mut by_acc: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for m in &targets {
+            by_acc.entry(m.summary.account_id.clone()).or_default().push(m.summary.id.clone());
+        }
+        let total = targets.len();
+        for (acc_id, ids) in by_acc {
+            let me = self.clone();
+            let rid = rule.id.clone();
+            // 命中次数只记服务器上真正处理成功的邮件
+            let on_done: DoneFn = Box::new(move |done: HashSet<String>| {
+                let _ = me.store.bump_mail_rule(&rid, done.len() as i64, now_ms());
+            });
+            match &rule.action {
+                RuleAction::MarkRead => {
+                    self.apply_op_with(ids, RemoteOp::Flag { flag: "\\Seen", add: true }, |m| m.summary.seen = true, Some(on_done))?
+                }
+                RuleAction::Folder { path } => {
+                    self.apply_op_with(ids, RemoteOp::Move { target: Target::Path(path.clone()) }, |_| {}, Some(on_done))?
+                }
+                RuleAction::Archive => {
+                    let acc = self.store.get_account(&acc_id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+                    let dest = self.ensure_archive_folder(&acc).await?;
+                    self.apply_op_with(ids, RemoteOp::Move { target: Target::Path(dest) }, |_| {}, Some(on_done))?
+                }
+                RuleAction::Trash => self.apply_op_with(
+                    ids,
+                    RemoteOp::Move { target: Target::Role { roles: &[FolderRole::Trash], fallback: "Trash" } },
+                    |_| {},
+                    Some(on_done),
+                )?,
+                RuleAction::NewFolder { .. } => return Err(Error::msg("内部错误：新文件夹应先创建")),
+            }
+        }
+        Ok(total)
+    }
+
+    /// 保存前整理动作：新文件夹名编码成 IMAP 路径；Folder 的路径在涉及的每个账号里都要存在（没有就创建）。
+    async fn prepare_rule_action(&self, action: &RuleAction, account_id: Option<&str>) -> Result<RuleAction> {
+        let action = rules::check_action(action)?;
+        let path = match &action {
+            RuleAction::NewFolder { name } => encode_mailbox_name(name),
+            RuleAction::Folder { path } => path.clone(),
+            _ => return Ok(action),
+        };
+        for acc in self.rule_accounts(account_id)? {
+            self.ensure_remote_folder(&acc, &path).await?;
+        }
+        Ok(RuleAction::Folder { path })
+    }
+
+    /// 规则涉及的账号：指定账号，或所有启用的账号。
+    fn rule_accounts(&self, account_id: Option<&str>) -> Result<Vec<Account>> {
+        match account_id {
+            Some(id) => Ok(vec![self.store.get_account(id)?.ok_or_else(|| Error::msg("找不到这个账号，可能已被删除"))?]),
+            None => Ok(self.store.list_accounts()?.into_iter().filter(|a| a.enabled).collect()),
+        }
+    }
+
+    /// 确保服务器上有这个文件夹：本地已有则直接返回，否则问服务器，没有就创建并订阅。
+    async fn ensure_remote_folder(&self, acc: &Account, path: &str) -> Result<()> {
+        if self.store.folder_by_path(&acc.id, path)?.is_some() {
+            return Ok(());
+        }
+        let cred = self.credential(acc).await?;
+        let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+        let remote = conn.list_folders().await?;
+        if !remote.iter().any(|f| f.path == path) {
+            if let Err(e) = conn.create(path).await {
+                conn.logout().await;
+                return Err(Error::msg(format!("在 {} 里创建文件夹失败：{e}", acc.email)));
+            }
+            let _ = conn.subscribe(path).await;
+        }
+        conn.logout().await;
+        // 唤醒同步，让新文件夹尽快出现在侧栏
+        self.waker(&acc.id).notify_one();
+        Ok(())
+    }
+
+    pub fn list_blocklist(&self) -> Result<Vec<BlockRule>> {
+        self.store.list_block_rules()
+    }
+
+    fn check_account(&self, account_id: Option<&str>) -> Result<()> {
+        if let Some(id) = account_id {
+            if self.store.get_account(id)?.is_none() {
+                return Err(Error::msg("找不到这个账号，可能已被删除"));
+            }
+        }
+        Ok(())
+    }
+
+    /// 同 pattern + 同 account_id 的规则已存在则返回它（幂等），否则新建。
+    fn ensure_block_rule(&self, pattern: &str, account_id: Option<&str>) -> Result<BlockRule> {
+        if let Some(r) = self.store.find_block_rule(pattern, account_id)? {
+            return Ok(r);
+        }
+        let rule = BlockRule {
+            id: uuid::Uuid::new_v4().to_string(),
+            pattern: pattern.to_string(),
+            account_id: account_id.map(String::from),
+            created_at: now_ms(),
+            hits: 0,
+            last_hit_at: None,
+        };
+        self.store.insert_block_rule(&rule)?;
+        Ok(rule)
+    }
+
+    pub fn add_block_rule(&self, pattern: &str, account_id: Option<&str>) -> Result<BlockRule> {
+        let p = blocklist::normalize_pattern(pattern)?;
+        self.check_account(account_id)?;
+        self.ensure_block_rule(&p, account_id)
+    }
+
+    pub fn import_block_rules(&self, lines: &[String], account_id: Option<&str>) -> Result<BlockImportResult> {
+        self.check_account(account_id)?;
+        let mut res = BlockImportResult { added: 0, existing: 0, invalid: Vec::new() };
+        for line in lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
+            match blocklist::normalize_pattern(line) {
+                Ok(p) => {
+                    if self.store.find_block_rule(&p, account_id)?.is_some() {
+                        res.existing += 1;
+                    } else {
+                        self.ensure_block_rule(&p, account_id)?;
+                        res.added += 1;
+                    }
+                }
+                Err(_) => res.invalid.push(line.to_string()),
+            }
+        }
+        Ok(res)
+    }
+
+    pub fn remove_block_rule(&self, rule_id: &str) -> Result<()> {
+        if self.store.delete_block_rule(rule_id)? {
+            Ok(())
+        } else {
+            Err(Error::msg("找不到这条屏蔽规则"))
+        }
+    }
+
+    /// 拉黑依据：选中邮件的发件人。选中的邮件必须来自同一地址（或同一域名）。
+    fn pattern_for(&self, ids: &[String], scope: BlockScope) -> Result<String> {
+        if ids.is_empty() {
+            return Err(Error::msg("请先选择要拉黑的邮件"));
+        }
+        let mut emails: Vec<String> = Vec::new();
+        for id in ids {
+            let m = self.store.get_message(id)?.ok_or_else(|| Error::msg("邮件不存在，可能已被删除"))?;
+            let e = blocklist::normalize_email(&m.summary.from.email).ok_or_else(|| Error::msg("这封邮件没有可用的发件人地址"))?;
+            emails.push(e);
+        }
+        let key = |e: &str| match scope {
+            BlockScope::Address => e.to_string(),
+            BlockScope::Domain => blocklist::domain_of(e).unwrap_or("").to_string(),
+        };
+        let first = key(&emails[0]);
+        if emails.iter().any(|e| key(e) != first) {
+            return Err(Error::msg("选中的邮件来自不同发件人，请分开拉黑"));
+        }
+        Ok(match scope {
+            BlockScope::Address => emails[0].clone(),
+            BlockScope::Domain => format!("@{first}"),
+        })
+    }
+
+    /// 已有邮件中会被该规则拦截的（排除已发送、草稿、废纸篓、垃圾邮件）。account_id 为 None 表示全部账号。
+    fn matching_existing(&self, pattern: &str, account_id: Option<&str>) -> Result<Vec<StoredMessage>> {
+        let all = self.store.live_messages_with_role(account_id)?;
+        Ok(all
+            .into_iter()
+            .filter(|(_, role)| !matches!(role, FolderRole::Sent | FolderRole::Drafts | FolderRole::Trash | FolderRole::Junk))
+            .map(|(m, _)| m)
+            .filter(|m| {
+                let emails = blocklist::addresses_of(&m.summary.from, &m.extra.from_all, &m.extra.sender, &m.extra.reply_to);
+                blocklist::any_matches(pattern, &emails)
+            })
+            .collect())
+    }
+
+    pub fn preview_block(&self, ids: &[String], scope: BlockScope) -> Result<BlockPreview> {
+        let pattern = self.pattern_for(ids, scope)?;
+        let existing_count = self.matching_existing(&pattern, None)?.len() as i64;
+        Ok(BlockPreview { pattern, scope, existing_count })
+    }
+
+    /// 拉黑发件人。applyExisting 时处理规则范围内已收到的邮件（动作同 blockAction）。
+    pub fn block_senders(
+        self: &Arc<Self>,
+        ids: Vec<String>,
+        scope: BlockScope,
+        apply_existing: bool,
+        account_id: Option<String>,
+    ) -> Result<BlockSendersResult> {
+        self.check_account(account_id.as_deref())?;
+        let pattern = self.pattern_for(&ids, scope)?;
+        let rule = self.ensure_block_rule(&pattern, account_id.as_deref())?;
+        let affected = if apply_existing { self.apply_block_to_existing(&rule)? as i64 } else { 0 };
+        Ok(BlockSendersResult { rule, affected })
+    }
+
+    /// 对已有邮件执行拦截动作（本地立即生效，服务器后台执行），并写拦截记录。
+    fn apply_block_to_existing(self: &Arc<Self>, rule: &BlockRule) -> Result<usize> {
+        let targets = self.matching_existing(&rule.pattern, rule.account_id.as_deref())?;
+        if targets.is_empty() {
+            return Ok(0);
+        }
+        let action = self.store.get_settings()?.block_action;
+        let mut by_acc: BTreeMap<String, Vec<StoredMessage>> = BTreeMap::new();
+        for m in targets.iter() {
+            by_acc.entry(m.summary.account_id.clone()).or_default().push(m.clone());
+        }
+        for (acc_id, msgs) in by_acc {
+            let ids: Vec<String> = msgs.iter().map(|m| m.summary.id.clone()).collect();
+            let (op, role, fallback) = match action {
+                BlockAction::Delete => (RemoteOp::Expunge, None, ""),
+                BlockAction::Trash => (
+                    RemoteOp::Move { target: Target::Role { roles: &[FolderRole::Trash], fallback: "Trash" } },
+                    Some(FolderRole::Trash),
+                    "Trash",
+                ),
+                BlockAction::Junk => (
+                    RemoteOp::Move { target: Target::Role { roles: &[FolderRole::Junk], fallback: "Junk" } },
+                    Some(FolderRole::Junk),
+                    "Junk",
+                ),
+            };
+            // 日志里记录目标文件夹（恢复时需要）
+            let dest_path = match role {
+                Some(r) => self
+                    .store
+                    .list_folders(Some(&acc_id))?
+                    .into_iter()
+                    .find(|f| f.role == r)
+                    .map(|f| f.path)
+                    .unwrap_or_else(|| fallback.to_string()),
+                None => String::new(),
+            };
+            let dest = if role.is_some() { Some(dest_path) } else { None };
+            // 日志和命中次数等服务器操作成功后再写（失败时邮件会回滚到列表，不能记为已拦截）
+            let items: Vec<(BlockRule, StoredMessage)> = msgs.into_iter().map(|m| (rule.clone(), m)).collect();
+            let me = self.clone();
+            let log_acc = acc_id.clone();
+            let on_done: DoneFn = Box::new(move |done: HashSet<String>| {
+                me.record_done_blocks(&log_acc, action, dest, items, &done);
+            });
+            self.apply_op_with(ids, op, |_| {}, Some(on_done))?;
+        }
+        Ok(targets.len())
+    }
+
+    /// 只为服务器上真正成功处理的邮件写拦截记录；同一 Message-ID 的多份副本（如 Gmail 的 INBOX 与 All Mail）只记一次。
+    fn record_done_blocks(
+        &self,
+        account_id: &str,
+        action: BlockAction,
+        dest: Option<String>,
+        items: Vec<(BlockRule, StoredMessage)>,
+        done: &HashSet<String>,
+    ) {
+        let mut seen: HashSet<String> = HashSet::new();
+        let kept: Vec<(BlockRule, StoredMessage)> = items
+            .into_iter()
+            .filter(|(_, m)| done.contains(&m.summary.id))
+            .filter(|(_, m)| match &m.extra.message_id_header {
+                Some(mid) => seen.insert(mid.clone()),
+                None => true,
+            })
+            .collect();
+        if !kept.is_empty() {
+            self.record_blocks(account_id, action, dest, kept.into_iter());
+        }
+    }
+
+    pub fn list_block_log(&self, limit: i64) -> Result<Vec<BlockLogEntry>> {
+        self.store.list_block_log(limit.clamp(1, 100))
+    }
+
+    /// 恢复被拦截的邮件：在服务器的拦截目标文件夹里按 Message-ID 找到它，移回 INBOX。
+    /// remove_rule 为 true 时同时删除触发它的规则；无论哪种，这封邮件之后都不会再被拦截。
+    pub async fn restore_blocked(self: &Arc<Self>, log_id: &str, remove_rule: bool) -> Result<()> {
+        const NOT_ON_SERVER: &str = "服务器上找不到这封邮件，可能已被清空";
+        let e = self.store.get_block_log(log_id)?.ok_or_else(|| Error::msg("找不到这条拦截记录"))?;
+        if e.action == BlockAction::Delete {
+            return Err(Error::msg("这封邮件已被彻底删除，无法恢复"));
+        }
+        let dest = e.dest_folder_id.clone().ok_or_else(|| Error::msg("这封邮件已被彻底删除，无法恢复"))?;
+        let mid = e.message_id_header.clone().ok_or_else(|| Error::msg(NOT_ON_SERVER))?;
+        let acc = self.store.get_account(&e.account_id)?.ok_or_else(|| Error::msg("找不到这个账号，可能已被删除"))?;
+        if !e.restored {
+            let cred = self.credential(&acc).await?;
+            let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+            let path = strip_folder_prefix(&acc.id, &dest);
+            let res = async {
+                conn.select(&path).await.map_err(|_| Error::msg(NOT_ON_SERVER))?;
+                let mut uids: Vec<u32> = conn.search_uids_by_header("Message-ID", &mid).await?.into_iter().collect();
+                uids.sort_unstable();
+                if uids.is_empty() {
+                    return Err(Error::msg(NOT_ON_SERVER));
+                }
+                conn.move_uids(&uids, "INBOX").await
+            }
+            .await;
+            conn.logout().await;
+            if let Err(err) = res {
+                self.sink.emit(Event::OpFailed(OpFailedEvent { message: format!("恢复邮件失败：{err}") }));
+                return Err(err);
+            }
+            self.store.set_block_log_restored(log_id)?;
+        }
+        self.store.allow_message_header(&mid, now_ms())?;
+        if remove_rule {
+            self.store.delete_block_rule(&e.rule_id)?;
+        }
+        self.sync_now(Some(&acc.id));
+        Ok(())
+    }
+
+    // ================= 一键授权（第二轮） =================
+
+    /// 取消正在等待回调的授权。没有进行中的授权时静默成功。
+    pub fn oauth_cancel(&self) {
+        if self.oauth_active.load(Ordering::SeqCst) {
+            self.oauth_cancel.notify_one();
+        }
+    }
+
+    /// 一步完成：开浏览器（open_browser 由外壳提供）→ 回环接收授权码 → 换 token → userinfo →
+    /// 测试 XOAUTH2 连接 → 保存账号（refresh token 进钥匙串）→ 后台首次同步。返回完整账号。
+    pub async fn oauth_start(
+        self: &Arc<Self>,
+        provider: &str,
+        open_browser: impl Fn(&str) -> Result<()> + Send + Sync,
+    ) -> Result<Account> {
+        if provider != "gmail" {
+            return Err(Error::msg("暂不支持该服务商的一键授权"));
+        }
+        let client = self.google_client().ok_or_else(|| Error::msg(oauth::ERR_NOT_CONFIGURED))?;
+        if self.oauth_active.swap(true, Ordering::SeqCst) {
+            return Err(Error::msg("已有一个授权正在进行，请先完成或取消"));
+        }
+        let _guard = OAuthActiveGuard(&self.oauth_active);
+        // 清掉上一次遗留的取消信号（取消发生在没有等待者时会留下一个许可）
+        let _ = tokio::time::timeout(Duration::ZERO, self.oauth_cancel.notified()).await;
+        let res = self.oauth_flow(client, &open_browser).await;
+        match &res {
+            Ok(_) => self.emit_oauth(OAuthStage::Done, None),
+            Err(e) => self.emit_oauth(OAuthStage::Failed, Some(e.to_string())),
+        }
+        res
+    }
+
+    async fn oauth_flow(self: &Arc<Self>, client: OAuthClient, open_browser: &(dyn Fn(&str) -> Result<()> + Send + Sync)) -> Result<Account> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let redirect = format!("http://127.0.0.1:{port}/callback");
+        let pkce = oauth::new_pkce();
+        let state = uuid::Uuid::new_v4().simple().to_string();
+        let url = oauth::auth_url(&client, &redirect, &state, &pkce)?;
+        self.emit_oauth(OAuthStage::Waiting, Some("等待浏览器授权…".into()));
+        open_browser(&url)?;
+        let code = oauth::wait_for_callback(listener, &state, self.oauth_cancel.clone()).await?;
+        self.emit_oauth(OAuthStage::Exchanging, None);
+        let tokens = oauth::exchange_code(&client, &code, &pkce.verifier, &redirect).await?;
+        let (email, name) = oauth::fetch_userinfo(&client, &tokens.access_token).await?;
+        if self.store.list_accounts()?.iter().any(|a| a.email.eq_ignore_ascii_case(&email)) {
+            return Err(Error::msg("这个邮箱已经添加过了"));
+        }
+        let refresh = tokens
+            .refresh_token
+            .clone()
+            .ok_or_else(|| Error::msg("Google 没有返回刷新令牌，请撤销百邮的授权后重新授权"))?;
+        let preset = providers::gmail_preset();
+        let id = uuid::Uuid::new_v4().to_string();
+        let account = Account {
+            id: id.clone(),
+            email: email.clone(),
+            display_name: name,
+            color: palette_color(&id),
+            imap: client.imap_override.clone().unwrap_or(preset.imap),
+            smtp: client.smtp_override.clone().unwrap_or(preset.smtp),
+            username: email.clone(),
+            signature: String::new(),
+            auth_type: AuthType::OAuth2,
+            status: AccountStatus::Syncing,
+            last_error: None,
+            last_sync_at: None,
+            enabled: true,
+        };
+        let cred = Credential::XOAuth2(tokens.access_token.clone());
+        let conn = ImapConn::connect_auth(&account.imap, &account.username, &cred)
+            .await
+            .map_err(|e| Error::msg(format!("连接 Gmail 失败：{e}")))?;
+        conn.logout().await;
+        smtp::test_connection_auth(&account.smtp, &account.username, &cred)
+            .await
+            .map_err(|e| Error::msg(format!("连接 Gmail 失败：{e}")))?;
+        self.secrets.set_refresh_token(&id, &refresh)?;
+        self.access_tokens
+            .lock()
+            .unwrap()
+            .insert(id.clone(), (tokens.access_token.clone(), now_ms() + tokens.expires_in * 1000));
+        self.store.put_account(&account)?;
+        self.emit_accounts();
+        if self.started.load(Ordering::SeqCst) {
+            self.spawn_account_loop(id.clone());
+        }
+        self.waker(&id).notify_one();
+        Ok(account)
+    }
+
+    // ================= 发信 / 发件箱 / 草稿 =================
+
+    /// 把草稿放入发件箱。`send_at` 缺省 = 现在 + 撤回窗口。
+    pub fn send(self: &Arc<Self>, draft: Draft, send_at: Option<i64>) -> Result<OutboxItem> {
+        let settings = self.store.get_settings()?;
+        let send_at = send_at.unwrap_or_else(|| now_ms() + settings.undo_send_seconds * 1000);
+        let item = OutboxItem {
+            id: uuid::Uuid::new_v4().to_string(),
+            draft: draft.clone(),
+            send_at,
+            status: OutboxStatus::Pending,
+            error: None,
+        };
+        self.store.put_outbox(&item, &draft.account_id)?;
+        self.sink.emit(Event::Outbox(item.clone()));
+        self.outbox_wake.notify_one();
+        Ok(item)
+    }
+
+    /// 撤回：只允许尚未发出的项（pending 或 failed），返回草稿供重新编辑。
+    /// 撤回用 cancelled 事件通知前端，不算发送失败。
+    pub fn cancel_send(&self, outbox_id: &str) -> Result<Draft> {
+        let item = self.store.get_outbox(outbox_id)?.ok_or_else(|| Error::msg("发件箱里找不到这封邮件"))?;
+        if !self.store.cancel_outbox(outbox_id)? {
+            return Err(Error::msg(match item.status {
+                OutboxStatus::Sending => "邮件正在发送，无法撤回",
+                OutboxStatus::Sent => "邮件已经发出，无法撤回",
+                _ => "邮件状态已变化，无法撤回",
+            }));
+        }
+        self.sink.emit(Event::Outbox(OutboxItem { status: OutboxStatus::Cancelled, error: None, ..item.clone() }));
+        Ok(item.draft)
+    }
+
+    pub fn list_outbox(&self) -> Result<Vec<OutboxItem>> {
+        self.store.list_outbox()
+    }
+
+    /// 只允许重试发送失败的项（条件更新，避免对正在发送的邮件再发一次）。
+    pub fn retry_send(self: &Arc<Self>, outbox_id: &str) -> Result<()> {
+        let mut item = self.store.get_outbox(outbox_id)?.ok_or_else(|| Error::msg("发件箱里找不到这封邮件"))?;
+        item.status = OutboxStatus::Pending;
+        item.error = None;
+        item.send_at = now_ms();
+        if !self.store.requeue_outbox(&item)? {
+            return Err(Error::msg("只有发送失败的邮件可以重试"));
+        }
+        self.sink.emit(Event::Outbox(item));
+        self.outbox_wake.notify_one();
+        Ok(())
+    }
+
+    async fn outbox_loop(self: Arc<Self>) {
+        loop {
+            tokio::select! {
+                _ = self.outbox_wake.notified() => {}
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+            }
+            let now = now_ms();
+            let due: Vec<OutboxItem> = self
+                .store
+                .list_outbox()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|i| i.status == OutboxStatus::Pending && i.send_at <= now)
+                .collect();
+            for item in due {
+                self.send_item(item).await;
+            }
+        }
+    }
+
+    async fn send_item(self: &Arc<Self>, mut item: OutboxItem) {
+        item.status = OutboxStatus::Sending;
+        // 先条件抢占 pending → sending。若已被撤回，抢占失败，直接放弃（不写回、不发送）
+        match self.store.claim_outbox(&item) {
+            Ok(true) => {}
+            _ => return,
+        }
+        self.sink.emit(Event::Outbox(item.clone()));
+        match self.deliver(&item.draft).await {
+            Ok(()) => {
+                let _ = self.store.delete_outbox(&item.id);
+                item.status = OutboxStatus::Sent;
+                item.error = None;
+                self.sink.emit(Event::Outbox(item));
+            }
+            Err(e) => {
+                item.status = OutboxStatus::Failed;
+                item.error = Some(e.to_string());
+                let _ = self.store.put_outbox(&item, &item.draft.account_id.clone());
+                self.sink.emit(Event::Outbox(item));
+            }
+        }
+    }
+
+    /// 真正发送：构建邮件 → SMTP。SMTP 成功后，其余步骤（已发送副本、草稿清理、已回复标记）在后台进行，
+    /// 失败只提示，绝不把这封已发出的邮件标为失败（否则用户重试会重复发送）。
+    async fn deliver(self: &Arc<Self>, draft: &Draft) -> Result<()> {
+        let acc = self.store.get_account(&draft.account_id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+        let cred = self.credential(&acc).await?;
+        let mut files = read_draft_files(draft)?;
+        if let Some(src) = &draft.forward_attachments_from {
+            let m = self.ensure_body(src).await?;
+            let dir = self.cache_dir.join(cache_key(src));
+            for a in m.extra.attachments.iter().filter(|a| !a.inline) {
+                if let Ok(data) = std::fs::read(dir.join(&a.id)) {
+                    files.push(OutgoingFile { filename: a.filename.clone(), mime_type: a.mime_type.clone(), data });
+                }
+            }
+        }
+        let from = Address { name: Some(acc.display_name.clone()), email: acc.email.clone() };
+        let mid = format!("{}@100mail.local", uuid::Uuid::new_v4());
+        let msg = mime::build_message(&from, draft, &files, Some(&mid))?;
+        let raw = msg.formatted();
+        smtp::send(&acc.smtp, &acc.username, &cred, msg).await?;
+        let me = self.clone();
+        let draft = draft.clone();
+        tokio::spawn(async move { me.after_sent(acc, cred, draft, raw).await });
+        Ok(())
+    }
+
+    /// SMTP 成功之后的收尾，全部只记日志或发提示，不影响发送结果。
+    pub(crate) async fn after_sent(self: Arc<Self>, acc: Account, cred: Credential, draft: Draft, raw: Vec<u8>) {
+        // 已发送副本（Gmail 自动保存，不重复 APPEND）
+        if !gmail_like(&acc.imap.host) {
+            if let Err(e) = self.append_to_role(&acc, &cred, FolderRole::Sent, "Sent", Some("(\\Seen)"), &raw).await {
+                tracing::warn!("APPEND 到已发送失败：{e}");
+                self.sink.emit(Event::OpFailed(OpFailedEvent {
+                    message: format!("邮件已发出，但保存到「已发送」失败：{e}。请到「已发送」确认"),
+                }));
+            }
+        }
+        for a in draft.to.iter().chain(draft.cc.iter()) {
+            let _ = self.store.bump_contact(&a.email, a.name.as_deref());
+        }
+        if let Some(rid) = &draft.reply_to_message_id {
+            if let Ok(Some(mut m)) = self.store.get_message(rid) {
+                m.summary.answered = true;
+                let _ = self.store.upsert_message(&m);
+                let folder = m.summary.folder_id.clone();
+                let uid = m.uid;
+                let _ = self.remote_flag_once(&acc, &cred, &folder, uid, "\\Answered").await;
+                self.sink.emit(Event::Changed(ChangedEvent { account_id: acc.id.clone(), folder_ids: vec![folder] }));
+            }
+        }
+        // 草稿已经变成发出的邮件：删除本地草稿和服务器草稿副本
+        if let Some(did) = &draft.id {
+            let _ = self.store.delete_draft(did);
+            if let Err(e) = self.remove_remote_draft(&acc.id, did).await {
+                tracing::warn!("删除服务器草稿副本失败：{e}");
+            }
+        }
+        self.sync_now(Some(&acc.id));
+    }
+
+    async fn append_to_role(&self, acc: &Account, cred: &Credential, role: FolderRole, default: &str, flags: Option<&str>, data: &[u8]) -> Result<()> {
+        let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, cred).await?;
+        let path = match self.role_folder_path(&acc.id, &[role])? {
+            Some(p) => p,
+            None => {
+                conn.create(default).await.ok();
+                let _ = conn.subscribe(default).await;
+                default.to_string()
+            }
+        };
+        let res = conn.append(&path, flags, data).await;
+        conn.logout().await;
+        res
+    }
+
+    async fn remote_flag_once(&self, acc: &Account, cred: &Credential, folder_id: &str, uid: u32, flag: &str) -> Result<()> {
+        let path = self.store.get_folder(folder_id)?.map(|f| f.folder.path).unwrap_or_else(|| "INBOX".into());
+        let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, cred).await?;
+        conn.select(&path).await?;
+        conn.store_flag(&[uid], flag, true).await?;
+        conn.logout().await;
+        Ok(())
+    }
+
+    /// 保存草稿：本地立即生效，服务器草稿箱后台替换（同一草稿 id 的旧副本先删除，不会越存越多）。
+    pub fn save_draft(self: &Arc<Self>, mut draft: Draft) -> Result<Id> {
+        let id = draft.id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        draft.id = Some(id.clone());
+        let row = DraftRow { draft: draft.clone(), server_folder: None, server_uid: None };
+        self.store.put_draft(&id, &row, now_ms())?;
+        let me = self.clone();
+        let bg_id = id.clone();
+        tokio::spawn(async move {
+            if let Err(e) = me.save_draft_remote(&draft, &bg_id).await {
+                me.sink.emit(Event::OpFailed(OpFailedEvent { message: format!("草稿未同步到服务器：{e}") }));
+            }
+        });
+        Ok(id)
+    }
+
+    pub(crate) async fn save_draft_remote(&self, draft: &Draft, id: &str) -> Result<()> {
+        let _guard = self.draft_lock.lock().await;
+        let acc = self.store.get_account(&draft.account_id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+        let cred = self.credential(&acc).await?;
+        let from = Address { name: Some(acc.display_name.clone()), email: acc.email.clone() };
+        let mid = format!("{id}@100mail.draft");
+        let files = read_draft_files(draft)?;
+        let msg = mime::build_message(&from, draft, &files, Some(&mid))
+            .or_else(|_| mime::build_message(&from, &Draft { to: vec![from.clone()], ..draft.clone() }, &files, Some(&mid)))?;
+        let raw = msg.formatted();
+        let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+        let path = match self.role_folder_path(&acc.id, &[FolderRole::Drafts])? {
+            Some(p) => p,
+            None => {
+                conn.create("Drafts").await.ok();
+                "Drafts".into()
+            }
+        };
+        let res = async {
+            self.remove_drafts_in(&mut conn, &path, id).await?;
+            conn.append(&path, Some("(\\Draft \\Seen)"), &raw).await
+        }
+        .await;
+        conn.logout().await;
+        res
+    }
+
+    /// 删除某草稿 id 在指定文件夹里的全部副本（按 Message-ID 查找）。
+    async fn remove_drafts_in(&self, conn: &mut ImapConn, path: &str, draft_id: &str) -> Result<()> {
+        conn.select(path).await?;
+        let uids: Vec<u32> = conn
+            .search_uids_by_header("Message-ID", &format!("{draft_id}@100mail.draft"))
+            .await?
+            .into_iter()
+            .collect();
+        if !uids.is_empty() {
+            conn.store_flag(&uids, "\\Deleted", true).await?;
+            conn.expunge_uids(&uids).await?;
+        }
+        Ok(())
+    }
+
+    async fn remove_remote_draft(&self, account_id: &str, draft_id: &str) -> Result<()> {
+        let acc = self.store.get_account(account_id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+        let cred = self.credential(&acc).await?;
+        let path = self.role_folder_path(account_id, &[FolderRole::Drafts])?.unwrap_or_else(|| "Drafts".into());
+        let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+        let res = self.remove_drafts_in(&mut conn, &path, draft_id).await;
+        conn.logout().await;
+        res
+    }
+
+    /// 删除草稿：本地立即删除，服务器副本在后台清理。
+    pub fn delete_draft(self: &Arc<Self>, draft_id: &str) -> Result<()> {
+        let row = self.store.get_draft(draft_id)?;
+        self.store.delete_draft(draft_id)?;
+        if let Some(row) = row {
+            let me = self.clone();
+            let id = draft_id.to_string();
+            let acc = row.draft.account_id.clone();
+            tokio::spawn(async move {
+                if let Err(e) = me.remove_remote_draft(&acc, &id).await {
+                    tracing::warn!("删除服务器草稿副本失败：{e}");
+                }
+            });
+        }
+        Ok(())
+    }
+}
+
+/// 授权进行中的标记，离开作用域时清除（成功、失败、取消都会清除）。
+struct OAuthActiveGuard<'a>(&'a AtomicBool);
+
+impl Drop for OAuthActiveGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// 把 `账号:路径` 形式的文件夹 id 还原为服务器路径。
+fn strip_folder_prefix(account_id: &str, folder_id: &str) -> String {
+    let prefix = format!("{account_id}:");
+    folder_id.strip_prefix(&prefix).unwrap_or(folder_id).to_string()
+}
+
+/// 读取草稿附件（本地路径）。任何一个读不到都报错，避免静默丢附件。
+pub(crate) fn read_draft_files(draft: &Draft) -> Result<Vec<OutgoingFile>> {
+    let mut files = Vec::new();
+    for a in &draft.attachments {
+        let data = std::fs::read(&a.path).map_err(|e| Error::msg(format!("读取附件失败 {}：{e}", a.filename)))?;
+        files.push(OutgoingFile { filename: a.filename.clone(), mime_type: guess_mime(&a.filename), data });
+    }
+    Ok(files)
+}
+
+/// 服务器头部是否为 multipart/mixed（有附件的常见结构）。用于列表回形针图标的首次判断，正文打开后会精确修正。
+fn looks_multipart_mixed(header: &[u8]) -> bool {
+    String::from_utf8_lossy(header).to_ascii_lowercase().contains("multipart/mixed")
+}
+
+fn apply_flags(m: &mut StoredMessage, f: RemoteFlags) {
+    m.summary.seen = f.seen;
+    m.summary.flagged = f.flagged;
+    m.summary.answered = f.answered;
+}
+
+fn palette_color(seed: &str) -> String {
+    const COLORS: [&str; 8] = ["#0090ff", "#e5484d", "#30a46c", "#f76b15", "#12a594", "#ffb224", "#0053ce", "#ce2c31"];
+    let n = seed.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    COLORS[n % COLORS.len()].to_string()
+}
+
+fn guess_mime(filename: &str) -> String {
+    let ext = filename.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "txt" => "text/plain",
+        "html" | "htm" => "text/html",
+        "zip" => "application/zip",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        _ => "application/octet-stream",
+    }
+    .to_string()
+}
+
+#[allow(dead_code)]
+fn _assert_send(_: &HashSet<u8>) {}

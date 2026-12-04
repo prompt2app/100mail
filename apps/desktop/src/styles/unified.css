@@ -1,0 +1,179 @@
+/* 百邮 第 12 节「全局统一规则」：统一 token + 弹窗 / 菜单 / 按钮 / 焦点 / 动效。
+   本文件在 main.tsx 中于 round2-ui.css 之后引入，只覆盖弹出层与控件；列表、侧栏等第 9 节尺寸不在此改动。
+   圆角：窗口/弹窗 12，菜单/下拉/提示 10，卡片 10，按钮/输入 8，小标签 6。描边一律发丝线。 */
+
+:root {
+  --radius-win: 12px;
+  --radius-card: 10px;
+  --radius-ctl: 8px;
+  --radius-tag: 6px;
+  --pop-edge: rgba(0, 0, 0, 0.08);
+  --shadow-pop: 0 0 0 1px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(20, 30, 50, 0.14), 0 2px 6px rgba(20, 30, 50, 0.06);
+  --shadow-modal: 0 0 0 1px rgba(0, 0, 0, 0.05), 0 12px 32px rgba(20, 30, 50, 0.18), 0 2px 8px rgba(20, 30, 50, 0.08);
+  --dur: 150ms;
+  --dur-fast: 120ms;
+}
+
+:root[data-theme="dark"] {
+  --pop-edge: rgba(255, 255, 255, 0.09);
+  --pop-bg: #2c2f34;
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 10px 28px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 16px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+/* ---------- 焦点：只对键盘显示，统一 2px 主色、外偏移 2px ---------- */
+:where(button, [role="menuitem"], [role="tab"], [role="option"], a, input, select, textarea, [tabindex]):focus:not(:focus-visible) {
+  outline: none;
+}
+:where(button, [role="menuitem"], [role="tab"], [role="option"], a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- 弹窗：12px 圆角、发丝描边、分层阴影 ---------- */
+.mini-modal,
+.block-dialog,
+.r2-dialog,
+.compose {
+  border-radius: var(--radius-win);
+  border: 1px solid var(--pop-edge);
+  box-shadow: var(--shadow-modal);
+}
+.r2-dialog {
+  padding: 20px 20px 16px;
+}
+.block-dialog {
+  border-radius: var(--radius-win);
+}
+
+/* ---------- 菜单 / 下拉 / 悬浮层：10px 圆角、30px 项高、13px 字 ---------- */
+.popover {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--pop-edge);
+  box-shadow: var(--shadow-pop);
+  background: var(--pop-bg, var(--paper));
+  animation: u12-pop var(--dur) var(--ease);
+}
+@keyframes u12-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.popover .pop-item,
+.popover .r2-menu-btn,
+.popover .r2-ctx-item,
+.popover > button.danger {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: var(--fs-xs);
+  line-height: 1.2;
+  border-radius: var(--radius-tag);
+  box-sizing: border-box;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.popover .pop-item:hover,
+.popover .pop-item.active,
+.popover .r2-menu-btn:hover,
+.popover .r2-ctx-item:hover,
+.popover > button.danger:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.popover .pop-sep,
+.popover .r2-menu-sep,
+.popover .r2-ctx-sep {
+  margin: 4px 6px;
+  background: var(--line);
+}
+.popover kbd {
+  font-size: 11px;
+}
+
+/* ---------- 提示条 / 撤销条：10px 圆角、统一阴影 ---------- */
+.toast,
+.undo-bar {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-pop);
+}
+
+/* ---------- 按钮：8px 圆角；主按钮纯色实底，三态统一 ---------- */
+.btn {
+  border-radius: var(--radius-ctl);
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+.btn:hover:not(:disabled) {
+  background: var(--selected);
+}
+.btn:active:not(:disabled) {
+  filter: brightness(0.96);
+}
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 1px 2px rgba(0, 83, 206, 0.24);
+}
+.btn.primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+.btn.primary:active:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(0.92);
+}
+.btn.danger {
+  color: #ffffff;
+  background: var(--danger);
+  border-color: var(--danger);
+}
+.btn.danger:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.segmented,
+.r2-seg {
+  border-radius: var(--radius-ctl);
+}
+.segmented button,
+.r2-seg button {
+  border-radius: var(--radius-tag);
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+/* ---------- 输入框 / 小标签 ---------- */
+.field,
+.link-pop input,
+.aw-field input {
+  border-radius: var(--radius-ctl);
+}
+.link-pop {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--pop-edge);
+  box-shadow: var(--shadow-pop);
+}
+.draft-tag {
+  border-radius: var(--radius-tag);
+}
+
+/* ---------- 深色：弹出层与列表同色，靠阴影和发丝线区分 ---------- */
+:root[data-theme="dark"] .popover,
+:root[data-theme="dark"] .mini-modal,
+:root[data-theme="dark"] .r2-dialog,
+:root[data-theme="dark"] .block-dialog,
+:root[data-theme="dark"] .compose {
+  background: var(--pop-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popover {
+    animation: none;
+  }
+}

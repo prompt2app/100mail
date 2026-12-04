@@ -1,0 +1,230 @@
+/* 第 12 轮：邮件列表行样式优化
+   - 行高 68px，上下内边距 8px，行与行之间无分隔线
+   - 头像 30px，左缘 22px，三行文字整体垂直居中；文字起点 60px（两侧留白 22px）
+   - 发件人 15px/600，主题 14px/400（未读 600），摘要 14px 次要灰，时间 12px 灰，三行都单行省略
+   - 会话数徽章移到主题行最右侧（浅灰圆角小方块、灰色数字）
+   - 选中：整行淡蓝底、左右到边、无圆角，保留左侧蓝竖条；悬停浅灰
+   - 分组标题 13px 灰，上方留白约 16px，右侧「✓ 归档」保留
+   选择器都带 .list-pane .vlist 前缀，压过 global / r4 / r6 / r15 / r17 / r11 的同名规则，不用 !important。
+   行高 ROW_H=68、标题行 HEADER_H=36 在 MessageList.tsx 里。 */
+
+/* ---------- 行：高度由 MessageList 内联 style 决定（68px），这里只管内边距与分隔线 ---------- */
+.list-pane .vlist .row {
+  padding: calc(8px * var(--ui-scale)) calc(22px * var(--ui-scale)) calc(8px * var(--ui-scale)) calc(60px * var(--ui-scale));
+  border: 0;
+  border-bottom: 0;
+  border-radius: 0;
+}
+
+/* ---------- 头像：30px，左缘 14px，行内垂直居中 ---------- */
+.list-pane .vlist .row-avatar {
+  left: calc(22px * var(--ui-scale));
+  top: 50%;
+  transform: translateY(-50%);
+  width: calc(30px * var(--ui-scale));
+  height: calc(30px * var(--ui-scale));
+  font-size: calc(12px * var(--ui-scale));
+}
+.list-pane .vlist .row-left {
+  left: calc(22px * var(--ui-scale));
+}
+.list-pane .vlist .row-check {
+  left: calc(22px * var(--ui-scale));
+  top: 50%;
+  transform: translateY(-50%);
+}
+.list-pane .vlist .r15-unread {
+  left: calc(9px * var(--ui-scale));
+}
+
+/* ---------- 第一行：发件人（左）+ 时间（右），18px 高 ---------- */
+.list-pane .vlist .row-top {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+}
+.list-pane .vlist .row-from {
+  font-size: calc(15px * var(--ui-scale));
+  font-weight: 600;
+  line-height: calc(18px * var(--ui-scale));
+}
+.list-pane .vlist .row-from-text {
+  font-size: calc(15px * var(--ui-scale));
+  font-weight: 600;
+  line-height: calc(18px * var(--ui-scale));
+}
+.list-pane .vlist .row-time,
+.list-pane .vlist .row-time-group .row-time {
+  flex: none;
+  font-size: calc(12px * var(--ui-scale));
+  line-height: calc(18px * var(--ui-scale));
+}
+.list-pane .vlist .row-time-group {
+  flex: none;
+}
+
+/* ---------- 第二行：主题（左）+ 会话数徽章（右，和时间右缘对齐），17px 高 ---------- */
+.list-pane .vlist .row-subject-line {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--ui-scale));
+  min-width: 0;
+  height: calc(17px * var(--ui-scale));
+}
+.list-pane .vlist .row-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: calc(14px * var(--ui-scale));
+  font-weight: 400;
+  line-height: calc(17px * var(--ui-scale));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.list-pane .vlist .row.unread .row-subject {
+  font-weight: 600;
+}
+.list-pane .vlist .row-subject-line .thread-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(18px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+  padding: 0 calc(5px * var(--ui-scale));
+  margin: 0;
+  box-sizing: border-box;
+  border-radius: calc(5px * var(--ui-scale));
+  background: #eceef1;
+  color: #8a9099;
+  font-size: calc(12px * var(--ui-scale));
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme="dark"] .list-pane .vlist .row-subject-line .thread-count {
+  background: #3a3d43;
+  color: #9aa1ab;
+}
+
+/* ---------- 第三行：摘要，次要灰，17px 高（右侧留给 ⏰📌 等图标，见 r11） ---------- */
+.list-pane .vlist .row-snippet {
+  margin: 0;
+  font-size: calc(14px * var(--ui-scale));
+  line-height: calc(17px * var(--ui-scale));
+  height: calc(17px * var(--ui-scale));
+}
+
+/* ---------- 右下角附件 / 星标 / 图钉：与摘要行同一行，垂直居中于摘要 ---------- */
+.list-pane .vlist .row-meta {
+  right: calc(22px * var(--ui-scale));
+  bottom: calc(8px * var(--ui-scale));
+  height: calc(17px * var(--ui-scale));
+  align-items: center;
+}
+
+/* ---------- 颜色 ---------- */
+:root[data-theme="light"] .list-pane .vlist .row-from,
+:root[data-theme="light"] .list-pane .vlist .row.unread .row-from,
+:root[data-theme="light"] .list-pane .vlist .row-from-text,
+:root[data-theme="light"] .list-pane .vlist .row.unread .row-from-text,
+:root[data-theme="light"] .list-pane .vlist .row-subject,
+:root[data-theme="light"] .list-pane .vlist .row.unread .row-subject {
+  color: #000000;
+}
+:root[data-theme="light"] .list-pane .vlist .row-snippet {
+  color: #5c6675;
+}
+:root[data-theme="light"] .list-pane .vlist .row-time,
+:root[data-theme="light"] .list-pane .vlist .row-time-group .row-time {
+  color: #6b7585;
+}
+:root[data-theme="dark"] .list-pane .vlist .row-snippet {
+  color: var(--faint);
+}
+:root[data-theme="dark"] .list-pane .vlist .row-time,
+:root[data-theme="dark"] .list-pane .vlist .row-time-group .row-time {
+  color: var(--faint);
+}
+
+/* ---------- 选中 / 悬停：整行底色，无圆角，无分隔线；选中保留左侧蓝竖条 ---------- */
+:root[data-theme="light"] .list-pane .vlist .row:hover {
+  background: #f2f3f5;
+}
+:root[data-theme="light"] .list-pane .vlist .row.active,
+:root[data-theme="light"] .list-pane .vlist .row.selected,
+:root[data-theme="light"] .list-pane .vlist .row.active.selected {
+  background: #d9ebff;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+:root[data-theme="light"] .list-pane .vlist .row.active:hover,
+:root[data-theme="light"] .list-pane .vlist .row.selected:hover {
+  background: #cfe3fb;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+:root[data-theme="dark"] .list-pane .vlist .row:hover {
+  background: #2a2d32;
+}
+:root[data-theme="dark"] .list-pane .vlist .row.active,
+:root[data-theme="dark"] .list-pane .vlist .row.selected,
+:root[data-theme="dark"] .list-pane .vlist .row.active.selected {
+  background: #1f3147;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+:root[data-theme="dark"] .list-pane .vlist .row.active:hover,
+:root[data-theme="dark"] .list-pane .vlist .row.selected:hover {
+  background: #26395a;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* ---------- 分组标题：13px 灰，上方留白约 16px（行高 36px 里文字贴底），右侧归档保留 ---------- */
+.list-pane .vlist .group-label.r2-group {
+  align-items: flex-end;
+  padding: 0 calc(22px * var(--ui-scale)) calc(4px * var(--ui-scale)) calc(30px * var(--ui-scale));
+  font-size: calc(13px * var(--ui-scale));
+  line-height: calc(16px * var(--ui-scale));
+}
+
+/* ---------- 悬停时时间不隐藏：r17 的「悬停换成快捷按钮」已随悬停按钮移除，留着只会让右上角空掉 ---------- */
+.list-pane .vlist .row:hover .row-time,
+.list-pane .vlist .row:hover .row-time-group .row-time {
+  visibility: visible;
+}
+
+/* ---------- 悬停按钮不再挡住头像（用户：「这个按钮怎么把图标给遮挡了」） ----------
+   左侧留出 30px 的槽：未读蓝点平时在槽里，悬停时槽里竖排 ✓ ○ 🗑（24×20，图标 15px），头像始终可见。
+   头像左缘 30px、文字起点 68px；右侧仍 22px。多选时（.selected）头像位置照旧显示勾选框。 */
+.list-pane .vlist .row {
+  padding-left: calc(68px * var(--ui-scale));
+}
+.list-pane .vlist .row-avatar {
+  left: calc(30px * var(--ui-scale));
+}
+.list-pane .vlist .row-check {
+  left: calc(30px * var(--ui-scale));
+}
+.list-pane .vlist .row:hover .row-avatar {
+  opacity: 1;
+}
+.list-pane .vlist .r15-unread {
+  left: calc(13px * var(--ui-scale));
+}
+.list-pane .vlist .row:hover .r15-unread {
+  opacity: 0;
+}
+.list-pane .vlist .row-left {
+  left: calc(3px * var(--ui-scale));
+  width: calc(24px * var(--ui-scale));
+}
+.list-pane .vlist .row-left .hover-btn.tri {
+  width: calc(24px * var(--ui-scale));
+  height: 20px;
+  min-height: 20px;
+  max-height: 20px;
+}
+.list-pane .vlist .row-left .hover-btn.tri svg {
+  width: 15px !important;
+  height: 15px !important;
+}

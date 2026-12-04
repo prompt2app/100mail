@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-seen"
+description = "Enables the set_seen command without any pre-configured scope."
+commands.allow = ["set_seen"]
+
+[[permission]]
+identifier = "deny-set-seen"
+description = "Denies the set_seen command without any pre-configured scope."
+commands.deny = ["set_seen"]

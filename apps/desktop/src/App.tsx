@@ -1,0 +1,1861 @@
+import { actionForKey } from "./keymap";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import * as api from "./api";
+import type {
+  Account,
+  Attachment,
+  ChangedPayload,
+  Draft,
+  Folder,
+  Id,
+  ListResult,
+  MailboxRef,
+  MessageDetail,
+  MessageSummary,
+  OutboxItem,
+  Settings,
+  BlockScope,
+} from "./types";
+import { I18nProvider, ToastProvider, useT, useToast } from "./context";
+import type { TranslationKey } from "./i18n";
+import { Sidebar } from "./components/Sidebar";
+import { MessageList, type DateArchiveRequest, type ListActions } from "./components/MessageList";
+import { DateArchiveDialog, type DateArchiveReq } from "./components/DateArchive";
+import { TooltipLayer } from "./components/Tooltip";
+import { Reader, type ReaderActions } from "./components/Reader";
+import { Compose, type ComposeInitial } from "./components/Compose";
+import { SnoozeMenu } from "./components/Snooze";
+import { SettingsPanel } from "./components/Settings";
+import { AddAccount } from "./components/AddAccount";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { MENU_IDS, onMenu, setMenuState, type MenuHandlers } from "./menu";
+import { PALETTE_EVENT, READER_CMD_EVENT } from "./commands";
+import { ArchiveBar, Toasts, UndoBar } from "./components/Feedback";
+import { BlockDialog, type BlockRequest } from "./components/BlockDialog";
+import { RuleDialog, type RuleRequest } from "./components/RuleDialog";
+import { Icon } from "./components/Icon";
+import { CommandPalette } from "./components/CommandPalette";
+import {
+  QUICK_FOCUS_EVENT,
+  hasQuickContent,
+  quickDraft,
+  quickFromDraftHtml,
+  quickHtml,
+  type OpenQuick,
+  type QuickCtl,
+  type QuickState,
+} from "./components/QuickReply";
+import { installWindowDrag } from "./windowDrag";
+import {
+  addressLabel,
+  formatDateTime,
+  formatFullDate,
+  fwdSubject,
+  quoteBlock,
+  reSubject,
+  sameAddress,
+} from "./utils";
+
+const PAGE = 50;
+/** 阅读区命令经 mail:reader-cmd 交给 Reader 执行（打印、导出、拉黑域名等） */
+const readerCmd = (id: string) => window.dispatchEvent(new CustomEvent(READER_CMD_EVENT, { detail: id }));
+const LAYOUT_KEY = "100mail.layout.v1";
+/** 各分类为空时的文案（标题 / 提示）：置顶为空不能说「收件箱已清空」 */
+function emptyCopyFor(mb: MailboxRef): [TranslationKey, TranslationKey] {
+  if (mb.kind === "pinned") return ["emptyPinned", "emptyPinnedHint"];
+  if (mb.kind === "snoozed") return ["emptySnoozed", "emptySnoozedHint"];
+  if (mb.kind === "flagged") return ["emptyFlagged", "emptyFlaggedHint"];
+  if (mb.kind === "scheduled") return ["emptyScheduled", "emptyScheduledHint"];
+  if (mb.kind === "folder") return ["emptyFolder", "emptyFolderHint"];
+  if (mb.kind === "everything") return ["noSearchResults", "noSearchHint"];
+  switch (mb.role) {
+    case "drafts": return ["emptyDrafts", "emptyDraftsHint"];
+    case "sent": return ["emptySent", "emptySentHint"];
+    case "archive": return ["emptyArchive", "emptyArchiveHint"];
+    case "trash": return ["emptyTrash", "emptyTrashHint"];
+    case "junk": return ["emptyJunk", "emptyJunkHint"];
+    case "all": return ["emptyAll", "emptyAllHint"];
+    default: return ["noMessages", "emptyAllHint"];
+  }
+}
+const DEFAULT_SETTINGS: Settings = {
+  undoSendSeconds: 0,
+  threaded: true,
+  loadRemoteImages: "ask",
+  theme: "system",
+  language: "zh",
+  markReadOnOpen: true,
+  notifications: true,
+  uiScale: "standard",
+  blockAction: "trash",
+  showSenderIcons: true,
+};
+
+/** 界面大小对应的缩放系数（标准档即第 9 节尺寸表；小 ×0.92、大 ×1.12），与 global.css 的 --ui-scale 一致 */
+export const UI_SCALE_FACTOR: Record<Settings["uiScale"], number> = { small: 0.92, standard: 1, large: 1.12 };
+
+interface Layout {
+  sb: number;
+  ls: number;
+  /** 侧栏是否收起（记住，下次启动保持） */
+  sbHidden?: boolean;
+}
+
+function loadLayout(): Layout {
+  try {
+    const v = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "null");
+    if (v && typeof v.sb === "number" && typeof v.ls === "number") return v;
+  } catch {
+    /* ignore */
+  }
+  return { sb: 240, ls: 360, sbHidden: false };
+}
+
+// ---------------------------------------------------------------------------
+// 根：加载设置 → 主题 → i18n
+// ---------------------------------------------------------------------------
+export default function App() {
+  const [settings, setSettingsState] = useState<Settings | null>(null);
+
+  useEffect(() => {
+    api
+      .getSettings()
+      .then(setSettingsState)
+      .catch(() => setSettingsState(DEFAULT_SETTINGS));
+  }, []);
+
+  const theme = settings?.theme ?? "system";
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const dark = theme === "dark" || (theme === "system" && mq.matches);
+      const root = document.documentElement;
+      if (root.dataset.theme && root.dataset.theme !== (dark ? "dark" : "light")) {
+        // 切换主题时整体颜色 150ms 过渡（只在切换瞬间开启，避免影响平时的悬停等过渡）
+        root.classList.add("theme-anim");
+        window.setTimeout(() => root.classList.remove("theme-anim"), 200);
+      }
+      root.dataset.theme = dark ? "dark" : "light";
+    };
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, [theme]);
+
+  const scale = settings?.uiScale ?? "standard";
+  useEffect(() => {
+    document.documentElement.dataset.scale = scale;
+  }, [scale]);
+
+  const persist = useCallback((s: Settings) => {
+    setSettingsState(s);
+    api.setSettings(s).catch(() => {});
+  }, []);
+
+  if (!settings) {
+    return (
+      <div className="boot">
+        <img src="/logo.svg" alt="" width={56} height={56} />
+      </div>
+    );
+  }
+
+  return (
+    <I18nProvider lang={settings.language}>
+      <ToastProvider>
+        <Workspace settings={settings} onSettings={persist} />
+      </ToastProvider>
+    </I18nProvider>
+  );
+}
+
+function isTyping(el: EventTarget | null) {
+  const node = el as HTMLElement | null;
+  if (!node) return false;
+  const tag = node.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || node.isContentEditable;
+}
+
+/** 一次归档的撤销入口（底部提示条） */
+/** 归档提示：同一时间只保留一条，连续归档合并成「已归档 N 封」，撤销时依次撤回每次归档 */
+type ArchiveNote = { key: number; tokens: string[]; count: number };
+const ARCHIVE_NOTE_KEY = 1;
+
+function hasOpenOverlay(...flags: boolean[]) {
+  return flags.some(Boolean);
+}
+
+function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (s: Settings) => void }) {
+  const { t, lang } = useT();
+  const toast = useToast();
+
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [snoozedCount, setSnoozedCount] = useState(0);
+  const [outbox, setOutbox] = useState<OutboxItem[]>([]);
+  const [mailbox, setMailbox] = useState<MailboxRef>({ kind: "role", role: "inbox" });
+  /** 归档后 5 秒内可撤销的提示条。可同时存在多条：连续归档时第一次的撤销入口仍然保留 */
+  const [archives, setArchives] = useState<ArchiveNote[]>([]);
+  const archiveTimers = useRef<Map<number, number>>(new Map());
+  /** 正在播放收起动画的行 id */
+  const [leaving, setLeaving] = useState<Set<Id>>(new Set());
+  const [blockReq, setBlockReq] = useState<BlockRequest | null>(null);
+  // 第 38 节：收件规则弹窗（阅读区「⋯ → 创建规则」、列表右键「创建规则…」经 mail:create-rule 事件打开）
+  const [ruleReq, setRuleReq] = useState<RuleRequest | null>(null);
+  /** 按日期归档的确认框（统计完数量后打开） */
+  const [dateReq, setDateReq] = useState<(DateArchiveReq & { mailbox: MailboxRef }) | null>(null);
+  const [search, setSearch] = useState("");
+  /** 搜索页的账号筛选（undefined = 全部账号） */
+  const [searchAccount, setSearchAccount] = useState<string | undefined>(undefined);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  // 列表视图「置顶在前」（默认开，记在本机 localStorage）
+  const [pinnedFirst, setPinnedFirst] = useState(() => {
+    try {
+      return localStorage.getItem("100mail.pinnedFirst") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("100mail.pinnedFirst", pinnedFirst ? "1" : "0");
+    } catch {
+      /* 隐私模式等情况下忽略 */
+    }
+  }, [pinnedFirst]);
+  const [list, setList] = useState<ListResult & { loaded: boolean }>({ items: [], total: 0, loaded: false });
+  // 头部计数用的「邮件数」（非会话数）：与按日期归档的计数口径一致（第三轮验收 3）
+  const [msgTotal, setMsgTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [activeId, setActiveId] = useState<Id | undefined>();
+  const [activeSummary, setActiveSummary] = useState<MessageSummary | undefined>();
+  const [thread, setThread] = useState<MessageDetail[] | null>(null);
+  const [threadLoading, setThreadLoading] = useState(false);
+  const [threadError, setThreadError] = useState<string | undefined>();
+  const [remoteHtml, setRemoteHtml] = useState<Record<Id, string>>({});
+  const [compose, setCompose] = useState<ComposeInitial | null>(null);
+  // 快速回复小窗（round2 第 42 节）：内容由小窗组件持有，这里只存打开状态与取快照的句柄
+  const [quick, setQuick] = useState<OpenQuick | null>(null);
+  const quickHandle = useRef<(() => QuickState) | null>(null);
+  const quickKeySeq = useRef(0);
+  const quickSending = useRef(false);
+  /** 可撤回的邮件队列：每封一条撤回条，各自倒计时 */
+  const [undos, setUndos] = useState<{ item: OutboxItem; scheduled: boolean; totalMs: number }[]>([]);
+  /** 阅读区重试计数：递增即重新加载会话 */
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [snoozeMenu, setSnoozeMenu] = useState<{ ids: MessageSummary[]; rect: DOMRect } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [layout, setLayout] = useState<Layout>(loadLayout);
+  const [syncing, setSyncing] = useState(false);
+
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const reqSeq = useRef(0);
+  const chordG = useRef(false);
+  const chordTimer = useRef<number | undefined>(undefined);
+  const refreshTimer = useRef<number | undefined>(undefined);
+  const listRef = useRef(list);
+  listRef.current = list;
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+
+  // ---------------- 数据加载 ----------------
+  const refreshFolders = useCallback(async () => {
+    try {
+      const [fs, snoozed, ob] = await Promise.all([
+        api.listFolders(),
+        api.listMessages({ mailbox: { kind: "snoozed" }, offset: 0, limit: 1, threaded: false }),
+        api.listOutbox(),
+      ]);
+      setFolders(fs);
+      setSnoozedCount(snoozed.total);
+      setOutbox(ob.filter((x) => x.status !== "sent"));
+    } catch (e) {
+      toast.push(t("loadFailed", { e: String(e) }), "error");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 搜索时范围是全部邮件（第三轮 §29），可按账号筛选；否则是当前视图
+  const qMailbox = useMemo<MailboxRef>(
+    () => (search.trim() ? { kind: "everything", accountId: searchAccount } : mailbox),
+    [mailbox, search, searchAccount],
+  );
+
+  const fetchPage = useCallback(
+    async (offset: number, limit: number = PAGE) => {
+      return api.listMessages({
+        mailbox: qMailbox,
+        search: search.trim() || undefined,
+        unreadOnly: unreadOnly || undefined,
+        offset,
+        limit,
+        threaded: settings.threaded,
+      });
+    },
+    [qMailbox, search, unreadOnly, settings.threaded],
+  );
+
+  const refreshList = useCallback(async () => {
+    if (mailbox.kind === "scheduled") {
+      setList({ items: [], total: 0, loaded: true });
+      setMsgTotal(0);
+      return;
+    }
+    const seq = ++reqSeq.current;
+    try {
+      // 保留已经「加载更多」载入的条数，刷新不能把滚动位置截回第一页
+      const want = Math.max(PAGE, listRef.current.items.length);
+      const [res, msgs] = await Promise.all([
+        fetchPage(0, want),
+        api.listMessages({
+          mailbox: qMailbox,
+          search: search.trim() || undefined,
+          unreadOnly: unreadOnly || undefined,
+          offset: 0,
+          limit: 1,
+          threaded: false,
+        }),
+      ]);
+      if (seq !== reqSeq.current) return;
+      setList({ items: res.items, total: res.total, loaded: true });
+      setMsgTotal(msgs.total);
+      // 清理已经不在列表里的选中项，否则会残留「选择模式」
+      const visible = new Set(res.items.map((x) => x.id));
+      setSelected((prev) => {
+        const next = new Set([...prev].filter((id) => visible.has(id)));
+        return next.size === prev.size ? prev : next;
+      });
+      setActiveSummary((prev) => (prev ? res.items.find((x) => x.id === prev.id) ?? prev : prev));
+    } catch (e) {
+      if (seq === reqSeq.current) {
+        setList((l) => ({ ...l, loaded: true }));
+        toast.push(t("loadFailed", { e: String(e) }), "error");
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchPage, mailbox.kind, qMailbox]);
+
+  // 切换视图 / 搜索 / 过滤 时重新加载（搜索防抖）
+  const firstLoad = useRef(true);
+  useEffect(() => {
+    const delay = firstLoad.current ? 0 : search ? 180 : 0;
+    firstLoad.current = false;
+    const timer = window.setTimeout(() => {
+      setSelected(new Set());
+      void refreshList();
+    }, delay);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mailbox, search, searchAccount, unreadOnly, settings.threaded]);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || list.items.length >= list.total || mailbox.kind === "scheduled") return;
+    setLoadingMore(true);
+    // 记下发起时的查询代数：期间若刷新或切换了视图，丢弃这页，避免把旧视图的邮件拼进新列表
+    const gen = reqSeq.current;
+    try {
+      const res = await fetchPage(list.items.length);
+      if (gen !== reqSeq.current) return;
+      setList((l) => {
+        const seen = new Set(l.items.map((x) => x.id));
+        return { ...l, items: [...l.items, ...res.items.filter((x) => !seen.has(x.id))], total: res.total };
+      });
+    } catch (e) {
+      toast.push(t("loadFailed", { e: String(e) }), "error");
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [fetchPage, list.items.length, list.total, loadingMore, mailbox.kind, t, toast]);
+
+  const refreshAccounts = useCallback(async () => {
+    try {
+      setAccounts(await api.listAccounts());
+    } catch (e) {
+      toast.push(String(e), "error");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    void refreshAccounts();
+    void refreshFolders();
+  }, [refreshAccounts, refreshFolders]);
+
+  // 事件回调里始终调用最新的刷新函数（避免闭包里拿到旧视图的 mailbox）
+  const refreshListRef = useRef(refreshList);
+  refreshListRef.current = refreshList;
+  const refreshFoldersRef = useRef(refreshFolders);
+  refreshFoldersRef.current = refreshFolders;
+
+  // ---------------- 事件订阅 ----------------
+  useEffect(() => {
+    // 合并短时间内的多次变更事件；不在 effect 清理时取消，否则重新订阅会吞掉已排队的刷新（已发送邮件不出现）
+    const scheduleRefresh = () => {
+      window.clearTimeout(refreshTimer.current);
+      refreshTimer.current = window.setTimeout(() => {
+        void refreshFoldersRef.current();
+        void refreshListRef.current();
+        // 打开中的会话也要重新拉取：草稿发出、被删除后，阅读区里的草稿卡片要跟着消失
+        setReloadNonce((n) => n + 1);
+      }, 120);
+    };
+    const offs = [
+      api.onAccounts((accs) => {
+        setAccounts(accs);
+        void refreshFolders();
+      }),
+      api.onChanged((_p: ChangedPayload) => scheduleRefresh()),
+      api.onOutbox((item) => {
+        if (item.status === "cancelled") {
+          // 撤回不是发送失败：直接从发件箱和撤回条移除，不弹提示
+          setOutbox((list) => list.filter((x) => x.id !== item.id));
+          setUndos((us) => us.filter((u) => u.item.id !== item.id));
+          return;
+        }
+        setOutbox((list) => {
+          const rest = list.filter((x) => x.id !== item.id);
+          return item.status === "sent" ? rest : [...rest, item];
+        });
+        if (item.status === "sent") {
+          setUndos((us) => us.filter((u) => u.item.id !== item.id));
+          toast.push(t("sendSucceeded"), "success", undefined, 2600);
+          void refreshFolders();
+        } else if (item.status === "failed") {
+          setUndos((us) => us.map((u) => (u.item.id === item.id ? { ...u, item } : u)));
+          toast.push(t("sendFailed", { e: item.error ?? "" }), "error", {
+            label: t("retrySend"),
+            run: () => api.retrySend(item.id).catch((e) => toast.push(String(e), "error")),
+          }, 0);
+        } else {
+          setUndos((us) => us.map((u) => (u.item.id === item.id ? { ...u, item } : u)));
+        }
+      }),
+      api.onNewMail((p) => {
+        const acc = accounts.find((a) => a.id === p.accountId);
+        if (settings.notifications) {
+          toast.push(t("newMailToast", { n: p.count, a: acc?.displayName ?? "" }), "info", {
+            label: t("all"),
+            run: () => {
+              setMailbox({ kind: "role", role: "inbox" });
+            },
+          });
+        }
+        scheduleRefresh();
+      }),
+      api.onOpFailed((p) => toast.push(t("opFailed", { e: p.message }), "error")),
+      api.onBlocked((p) => {
+        toast.push(t("blockedToast", { n: p.count }), "info", undefined, 3200);
+        scheduleRefresh();
+      }),
+    ];
+    return () => {
+      offs.forEach((off) => off());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshFolders, refreshList, settings.notifications, accounts.length]);
+
+  useEffect(() => () => window.clearTimeout(refreshTimer.current), []);
+
+  // ---------------- 阅读区：加载会话 ----------------
+  useEffect(() => {
+    if (!activeId || !activeSummary) {
+      setThread(null);
+      return;
+    }
+    let cancelled = false;
+    setThreadLoading(true);
+    setThreadError(undefined);
+    api
+      .getThread(activeSummary.threadId)
+      .then((msgs) => {
+        if (!cancelled) setThread(msgs.length ? msgs : null);
+      })
+      .catch((e) => {
+        if (!cancelled) setThreadError(String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setThreadLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, activeSummary?.threadId, activeSummary?.id, reloadNonce]);
+
+  // ---------------- 列表操作 ----------------
+  const patchItems = (ids: Id[], patch: Partial<MessageSummary>) => {
+    const set = new Set(ids);
+    setList((l) => ({ ...l, items: l.items.map((x) => (set.has(x.id) ? { ...x, ...patch } : x)) }));
+    setActiveSummary((a) => (a && set.has(a.id) ? { ...a, ...patch } : a));
+  };
+
+  const removeItems = (ids: Id[]) => {
+    const set = new Set(ids);
+    setList((l) => {
+      const removed = l.items.filter((x) => set.has(x.id)).length;
+      return { ...l, items: l.items.filter((x) => !set.has(x.id)), total: Math.max(0, l.total - removed) };
+    });
+    setMsgTotal((n) => Math.max(0, n - ids.length));
+    setSelected((s) => {
+      const next = new Set(s);
+      ids.forEach((id) => next.delete(id));
+      return next;
+    });
+  };
+
+  /** 线程行的操作作用于整个会话（同一文件夹内的邮件） */
+  const expandIds = async (items: MessageSummary[]): Promise<Id[]> => {
+    const out = new Set<Id>();
+    await Promise.all(
+      items.map(async (m) => {
+        if (m.threadCount > 1) {
+          try {
+            const msgs = await api.getThread(m.threadId);
+            msgs.filter((x) => x.folderId === m.folderId).forEach((x) => out.add(x.id));
+            out.add(m.id);
+            return;
+          } catch {
+            /* fall through */
+          }
+        }
+        out.add(m.id);
+      }),
+    );
+    return [...out];
+  };
+
+  const selectedItems = (): MessageSummary[] => {
+    const sel = selectedRef.current;
+    if (sel.size) return listRef.current.items.filter((x) => sel.has(x.id));
+    return [];
+  };
+
+  /** 当前作用对象：多选 > 阅读的邮件 */
+  const targets = (): MessageSummary[] => {
+    const s = selectedItems();
+    if (s.length) return s;
+    if (activeSummary) return [activeSummary];
+    return [];
+  };
+
+  const nextAfter = (ids: Id[]): MessageSummary | undefined => {
+    const items = listRef.current.items;
+    const idx = items.findIndex((x) => x.id === activeId);
+    if (idx < 0 || !ids.includes(activeId!)) return undefined;
+    return items.slice(idx + 1).find((x) => !ids.includes(x.id)) ?? items.slice(0, idx).reverse().find((x) => !ids.includes(x.id));
+  };
+
+  const afterRemove = (ids: Id[]) => {
+    if (activeId && ids.includes(activeId)) {
+      const next = nextAfter(ids);
+      if (next) openMessage(next);
+      else {
+        setActiveId(undefined);
+        setActiveSummary(undefined);
+      }
+    }
+  };
+
+  /** 加入（或合并进）底部的归档提示条，5 秒后自动消失 */
+  const pushArchiveNote = (token: string, count: number) => {
+    const k = ARCHIVE_NOTE_KEY;
+    setArchives((xs) => {
+      const prev = xs.find((x) => x.key === k);
+      const merged: ArchiveNote = prev
+        ? { ...prev, tokens: [...prev.tokens, token], count: prev.count + count }
+        : { key: k, tokens: [token], count };
+      return [merged];
+    });
+    const old = archiveTimers.current.get(k);
+    if (old !== undefined) window.clearTimeout(old);
+    archiveTimers.current.set(k, window.setTimeout(() => dropArchive(k), 5000));
+  };
+
+  const doArchive = async (items: MessageSummary[]) => {
+    if (!items.length) return;
+    // 先播放收起动画并选中下一封，再展开会话（展开可能要下载整段会话的正文，不能让界面等待）
+    const top = items.map((x) => x.id);
+    afterRemove(top);
+    setLeaving((prev) => new Set([...prev, ...top]));
+    window.setTimeout(() => {
+      removeItems(top);
+      setLeaving((prev) => new Set([...prev].filter((id) => !top.includes(id))));
+    }, 220);
+    try {
+      const ids = await expandIds(items);
+      const res = await api.archive(ids);
+      if (res.moved > 0 && res.undoToken) pushArchiveNote(res.undoToken, items.length);
+      void refreshFolders();
+    } catch (e) {
+      toast.push(t("opFailed", { e: String(e) }), "error");
+      void refreshList();
+    }
+  };
+
+  /** 去掉一条归档提示（超时、点关闭或已撤销） */
+  const dropArchive = (key: number) => {
+    const timer = archiveTimers.current.get(key);
+    if (timer !== undefined) window.clearTimeout(timer);
+    archiveTimers.current.delete(key);
+    setArchives((xs) => xs.filter((x) => x.key !== key));
+  };
+
+  const undoArchive = async (note: ArchiveNote) => {
+    dropArchive(note.key);
+    try {
+      for (const token of note.tokens) await api.undoMove(token);
+      toast.push(t("archiveUndone"), "success", undefined, 2200);
+      void refreshList();
+      void refreshFolders();
+    } catch (e) {
+      toast.push(String(e), "error");
+    }
+  };
+
+  const doBlock = (items: MessageSummary[], scope?: BlockScope) => {
+    if (!items.length) return;
+    setBlockReq({ ids: items.map((x) => x.id), accountId: items[0].accountId, from: addressLabel(items[0].from), initialScope: scope });
+  };
+
+  const afterBlock = (ids: Id[]) => {
+    // 拉黑时勾选了「处理已有邮件」：从列表移除这些邮件
+    const set = new Set(ids);
+    if (activeId && set.has(activeId)) {
+      setActiveId(undefined);
+      setActiveSummary(undefined);
+    }
+    removeItems(ids.filter((id) => listRef.current.items.some((x) => x.id === id)));
+    void refreshFolders();
+    void refreshList();
+  };
+
+  const doTrash = async (items: MessageSummary[]) => {
+    if (!items.length) return;
+    const top = items.map((x) => x.id);
+    afterRemove(top);
+    removeItems(top);
+    try {
+      const ids = await expandIds(items);
+      await api.trash(ids);
+      toast.push(t("toolTrash"), "info", undefined, 2000);
+    } catch (e) {
+      toast.push(t("opFailed", { e: String(e) }), "error");
+      void refreshList();
+    }
+  };
+
+  const doSpam = async (items: MessageSummary[]) => {
+    if (!items.length) return;
+    const top = items.map((x) => x.id);
+    afterRemove(top);
+    removeItems(top);
+    try {
+      const ids = await expandIds(items);
+      await api.markSpam(ids);
+    } catch (e) {
+      toast.push(t("opFailed", { e: String(e) }), "error");
+      void refreshList();
+    }
+  };
+
+  const doSnooze = async (items: MessageSummary[], until: number | undefined) => {
+    if (!items.length) return;
+    const top = items.map((x) => x.id);
+    if (until) {
+      afterRemove(top);
+      removeItems(top);
+      try {
+        const ids = await expandIds(items);
+        await api.snooze(ids, until);
+        toast.push(`${t("snoozedToast")} · ${formatDateTime(until, lang)}`, "success");
+        void refreshFolders();
+      } catch (e) {
+        toast.push(t("opFailed", { e: String(e) }), "error");
+        void refreshList();
+      }
+    } else {
+      try {
+        const ids = await expandIds(items);
+        await api.unsnooze(ids);
+        void refreshList();
+        void refreshFolders();
+      } catch (e) {
+        toast.push(t("opFailed", { e: String(e) }), "error");
+      }
+    }
+  };
+
+  const doToggleStar = async (items: MessageSummary[]) => {
+    if (!items.length) return;
+    const want = !items[0].flagged;
+    patchItems(items.map((x) => x.id), { flagged: want });
+    try {
+      await api.setFlagged(items.map((x) => x.id), want);
+    } catch (e) {
+      toast.push(t("opFailed", { e: String(e) }), "error");
+      void refreshList();
+    }
+  };
+
+  const doTogglePin = async (items: MessageSummary[]) => {
+    if (!items.length) return;
+    const want = !items[0].pinned;
+    // 会话的置顶状态是「任一邮件置顶」，所以要对整个会话（同文件夹）统一设置
+    const ids = await expandIds(items);
+    patchItems(ids, { pinned: want });
+    try {
+      await api.setPinned(ids, want);
+      void refreshList();
+    } catch (e) {
+      toast.push(t("opFailed", { e: String(e) }), "error");
+      void refreshList();
+    }
+  };
+
+  const doSetSeen = async (items: MessageSummary[], seen: boolean) => {
+    if (!items.length) return;
+    const ids = await expandIds(items);
+    patchItems(ids, { seen });
+    try {
+      await api.setSeen(ids, seen);
+      void refreshFolders();
+    } catch (e) {
+      toast.push(t("opFailed", { e: String(e) }), "error");
+    }
+  };
+
+  const doMove = async (items: MessageSummary[], folderId: Id) => {
+    if (!items.length) return;
+    const top = items.map((x) => x.id);
+    afterRemove(top);
+    removeItems(top);
+    try {
+      const ids = await expandIds(items);
+      await api.moveMessages(ids, folderId);
+    } catch (e) {
+      toast.push(t("opFailed", { e: String(e) }), "error");
+      void refreshList();
+    }
+  };
+
+  /** 按日期归档：先统计数量（范围是当前视图，含未加载的邮件）→ 确认框 → 执行后出撤销条 */
+  const requestArchiveByDate = async (req: DateArchiveRequest) => {
+    try {
+      const c = await api.countByDate(mailbox, req.range, true);
+      if (c.count === 0) {
+        toast.push(t("dateArchiveNone"), "info", undefined, 2600);
+        return;
+      }
+      setDateReq({ mailbox, range: req.range, desc: req.desc, count: c.count, skippedPinned: c.skippedPinned });
+    } catch (e) {
+      toast.push(t("opFailed", { e: String(e) }), "error");
+    }
+  };
+
+  const confirmArchiveByDate = async () => {
+    const req = dateReq;
+    if (!req) return;
+    setDateReq(null);
+    try {
+      const res = await api.archiveByDate(req.mailbox, req.range, true);
+      if (res.moved > 0 && res.undoToken) pushArchiveNote(res.undoToken, res.moved);
+      void refreshList();
+      void refreshFolders();
+    } catch (e) {
+      toast.push(t("opFailed", { e: String(e) }), "error");
+      void refreshList();
+    }
+  };
+
+  // ---------------- 打开邮件 ----------------
+  const openMessage = (m: MessageSummary) => {
+    const folder = folders.find((f) => f.id === m.folderId);
+    if (folder?.role === "drafts") {
+      void openDraft(m.id);
+      return;
+    }
+    setActiveId(m.id);
+    setActiveSummary(m);
+    if (settings.markReadOnOpen && !m.seen) {
+      patchItems([m.id], { seen: true });
+      // 会话里的其它未读（含重复副本）一起标已读，否则侧栏还留着未读数
+      expandIds([m])
+        .then((ids) => api.setSeen(ids, true))
+        .then(() => refreshFolders())
+        .catch(() => {});
+    }
+  };
+
+  const openDraft = async (id: Id) => {
+    try {
+      const m = await api.getMessage(id);
+      // 草稿附件不能从服务器草稿还原成本地文件：明确提示，而不是静默丢失
+      if (m.attachments.some((a) => !a.inline)) toast.push(t("draftAttachmentsLost"), "info", undefined, 7000);
+      setCompose({
+        mode: "draft",
+        bodyHtml: m.html ?? "",
+        draft: {
+          id: m.id,
+          accountId: m.accountId,
+          to: m.to,
+          cc: m.cc,
+          bcc: m.bcc,
+          subject: m.subject,
+          html: m.html ?? "",
+          text: m.text,
+          attachments: [],
+          inReplyTo: m.inReplyTo,
+          references: m.references,
+        },
+      });
+    } catch (e) {
+      toast.push(t("opFailed", { e: String(e) }), "error");
+    }
+  };
+
+  // ---------------- 发送 / 撤回 ----------------
+  const sendDraft = async (draft: Draft, sendAt?: number): Promise<boolean> => {
+    try {
+      const item = await api.sendMail(draft, sendAt);
+      const scheduled = sendAt !== undefined && sendAt - Date.now() > 60_000;
+      setCompose(null);
+      if (scheduled || settings.undoSendSeconds > 0) {
+        setUndos((us) => [...us, { item, scheduled, totalMs: settings.undoSendSeconds * 1000 }]);
+      }
+      if (scheduled) {
+        // 定时发送只是一条确认，6 秒后自动收起，避免挡住阅读区按钮；失败状态由定时发送列表显示
+        window.setTimeout(() => setUndos((us) => us.filter((u) => !(u.item.id === item.id && u.item.status !== "failed"))), 6000);
+      }
+      setOutbox((l) => [...l.filter((x) => x.id !== item.id), item]);
+      if (scheduled) toast.push(t("scheduledFor", { t: formatDateTime(item.sendAt, lang) }), "success");
+      void refreshList();
+      return true;
+    } catch (e) {
+      toast.push(t("sendFailed", { e: String(e) }), "error");
+      return false;
+    }
+  };
+
+  const undoSend = async (id: Id) => {
+    try {
+      const draft = await api.cancelSend(id);
+      setUndos((us) => us.filter((u) => u.item.id !== id));
+      setCompose({ mode: "draft", draft, bodyHtml: draft.html });
+      void refreshFolders();
+    } catch (e) {
+      toast.push(`${t("undoFailed")}：${String(e)}`, "error");
+      setUndos((us) => us.filter((u) => u.item.id !== id));
+    }
+  };
+
+  // ---------------- 写信入口 ----------------
+  const defaultAccountId = (): Id => {
+    if (mailbox.kind === "folder") {
+      const f = folders.find((x) => x.id === mailbox.folderId);
+      if (f) return f.accountId;
+    }
+    if ((mailbox.kind === "role" || mailbox.kind === "pinned") && mailbox.accountId) return mailbox.accountId;
+    if (activeSummary) return activeSummary.accountId;
+    return accounts[0]?.id ?? "";
+  };
+
+  const openCompose = () => {
+    if (!accounts.length) {
+      setAddOpen(true);
+      return;
+    }
+    setCompose({
+      mode: "new",
+      bodyHtml: "",
+      draft: { accountId: defaultAccountId(), to: [], cc: [], bcc: [], subject: "", html: "", attachments: [], references: [] },
+    });
+  };
+
+  /** 第 15 节「重新发送」：已发送邮件用原内容、原收件人打开新写信窗口（主题不加 Fwd:） */
+  const openResend = (m: MessageDetail) => {
+    setCompose({
+      mode: "new",
+      bodyHtml: m.html ?? "",
+      forwardedAttachments: m.attachments as Attachment[],
+      draft: {
+        accountId: m.accountId,
+        to: m.to,
+        cc: m.cc,
+        bcc: m.bcc,
+        subject: m.subject,
+        html: "",
+        attachments: [],
+        references: [],
+        forwardAttachmentsFrom: m.attachments.length ? m.id : undefined,
+      },
+    });
+  };
+
+  // ---------------- 快速回复小窗（round2 第 42 节）----------------
+  const draftFolderIds = useMemo(() => new Set(folders.filter((f) => f.role === "drafts").map((f) => f.id)), [folders]);
+
+  /** 回复 / 快速回复以「会话里最新一封非草稿邮件」为准：草稿不是对方来信 */
+  const latestDetail = (): MessageDetail | undefined => {
+    if (!thread) return undefined;
+    for (let i = thread.length - 1; i >= 0; i--) if (!draftFolderIds.has(thread[i].folderId)) return thread[i];
+    return undefined;
+  };
+
+  /** 回复 / 回复全部 / 转发的小窗初始内容（收件人、主题、引用、签名沿用原来的规则） */
+  const seedReply = (kind: "reply" | "reply-all" | "forward", m: MessageDetail): QuickState => {
+    const mine = accounts.map((a) => a.email.toLowerCase());
+    const fwd = kind === "forward";
+    const reply = m.replyTo.length ? m.replyTo : [m.from];
+    const ccAll =
+      kind === "reply-all"
+        ? [...m.to, ...m.cc].filter((a) => !mine.includes(a.email.toLowerCase()) && !reply.some((r) => sameAddress(r, a)))
+        : [];
+    const sig = accounts.find((a) => a.id === m.accountId)?.signature ?? "";
+    return {
+      kind,
+      threadId: m.threadId,
+      sig,
+      text: "",
+      tail: `<div class="signature">${sig}</div>${quoteBlock(addressLabel(m.from), formatFullDate(m.date, lang), m.html ?? "", m.text, lang)}`,
+      base: {
+        accountId: m.accountId,
+        to: fwd ? [] : reply,
+        cc: fwd ? [] : ccAll,
+        bcc: [],
+        subject: fwd ? fwdSubject(m.subject) : reSubject(m.subject),
+        html: "",
+        attachments: [],
+        inReplyTo: fwd ? undefined : m.messageIdHeader,
+        references: fwd ? [] : [...m.references, ...(m.messageIdHeader ? [m.messageIdHeader] : [])],
+        replyToMessageId: fwd ? undefined : m.id,
+        forwardAttachmentsFrom: fwd && m.attachments.length ? m.id : undefined,
+      },
+      forwardedAttachments: fwd ? m.attachments : undefined,
+    };
+  };
+
+  /** 草稿回复的原邮件：同一会话里 messageIdHeader 与草稿的 inReplyTo 相同的那封（用于发送时归入会话、标记已回复） */
+  const replyOriginOf = (m: MessageDetail): Id | undefined =>
+    m.inReplyTo ? thread?.find((x) => !draftFolderIds.has(x.folderId) && x.messageIdHeader === m.inReplyTo)?.id : undefined;
+
+  /** 编辑已有草稿：正文文字放进小窗，签名与引用原样保留 */
+  const seedDraftEdit = (m: MessageDetail): QuickState => {
+    const { text, tail } = quickFromDraftHtml(m.html ?? "", m.text ?? "");
+    return {
+      kind: "draft",
+      threadId: m.threadId,
+      draftId: m.id,
+      text,
+      tail,
+      base: {
+        accountId: m.accountId,
+        to: m.to,
+        cc: m.cc,
+        bcc: m.bcc,
+        subject: m.subject,
+        html: "",
+        attachments: [],
+        inReplyTo: m.inReplyTo,
+        references: m.references,
+        replyToMessageId: replyOriginOf(m),
+      },
+    };
+  };
+
+  /** 打开小窗（回复 / 回复全部 / 转发 / 工具栏快速回复 / 快捷键 r a f）；已经打开时只把焦点放回正文 */
+  const openQuickFor = (kind: "reply" | "reply-all" | "forward") => {
+    const m = latestDetail();
+    if (!m) return;
+    if (quick) {
+      window.dispatchEvent(new Event(QUICK_FOCUS_EVENT));
+      return;
+    }
+    setQuick({ key: ++quickKeySeq.current, seed: seedReply(kind, m) });
+  };
+
+  /** 保存小窗草稿：新回复没写内容不存；编辑已有草稿即使清空也保存 */
+  const saveQuickDraft = async (q: QuickState) => {
+    if (!q.draftId && !hasQuickContent(q)) return;
+    try {
+      await api.saveDraft(quickDraft(q));
+      void refreshFolders();
+      void refreshList();
+      setReloadNonce((n) => n + 1);
+    } catch (e) {
+      toast.push(t("opFailed", { e: String(e) }), "error");
+    }
+  };
+
+  /** 关闭小窗并存草稿（✕、Esc、切换会话、关闭阅读都走这里） */
+  const closeQuick = () => {
+    const snap = quickHandle.current?.();
+    quickHandle.current = null;
+    setQuick(null);
+    if (snap) void saveQuickDraft(snap);
+  };
+
+  /** ⌘↵ / 纸飞机：直接发送（复用 sendDraft，无撤回等待以外的额外确认） */
+  const sendQuickNow = async () => {
+    const q = quickHandle.current?.();
+    if (!q || quickSending.current) return;
+    if (q.base.to.length === 0) {
+      toast.push(t("noRecipient"), "error");
+      return;
+    }
+    quickSending.current = true;
+    try {
+      const ok = await sendDraft(quickDraft(q));
+      if (ok) {
+        quickHandle.current = null;
+        setQuick(null);
+        void refreshFolders();
+        setReloadNonce((n) => n + 1);
+      }
+    } finally {
+      quickSending.current = false;
+    }
+  };
+
+  /** 弹出到独立写信窗口（现有 Compose），带上已写内容；正文已含签名与引用，原样放入 */
+  const popOutQuick = () => {
+    const q = quickHandle.current?.();
+    if (!q) return;
+    quickHandle.current = null;
+    setQuick(null);
+    setCompose({
+      mode: q.kind === "draft" ? "draft" : q.kind === "forward" ? "forward" : "reply",
+      draft: quickDraft(q),
+      bodyHtml: quickHtml(q),
+      prebuilt: true,
+      forwardedAttachments: q.forwardedAttachments,
+    });
+  };
+
+  /** 会话里的草稿卡片：编辑 = 在小窗里继续写 */
+  const editDraftCard = (m: MessageDetail) => {
+    if (quick?.seed.draftId === m.id) {
+      window.dispatchEvent(new Event(QUICK_FOCUS_EVENT));
+      return;
+    }
+    // 草稿附件不能从服务器草稿还原成本地文件：明确提示，而不是静默丢失
+    if (m.attachments.some((a) => !a.inline)) toast.push(t("draftAttachmentsLost"), "info", undefined, 7000);
+    if (quick) closeQuick();
+    setQuick({ key: ++quickKeySeq.current, seed: seedDraftEdit(m) });
+  };
+
+  /** 草稿卡片「发送」：小窗正在编辑这封草稿时，就发小窗里的最新内容 */
+  const sendDraftCard = async (m: MessageDetail) => {
+    if (quick?.seed.draftId === m.id) return sendQuickNow();
+    // 有附件的草稿不能直接发（附件无法还原），改为在小窗里编辑
+    if (m.attachments.some((a) => !a.inline)) return editDraftCard(m);
+    if (m.to.length === 0) {
+      toast.push(t("noRecipient"), "error");
+      return;
+    }
+    const ok = await sendDraft({
+      id: m.id,
+      accountId: m.accountId,
+      to: m.to,
+      cc: m.cc,
+      bcc: m.bcc,
+      subject: m.subject,
+      html: m.html ?? "",
+      text: m.text,
+      attachments: [],
+      inReplyTo: m.inReplyTo,
+      references: m.references,
+      replyToMessageId: replyOriginOf(m),
+    });
+    if (ok) {
+      void refreshFolders();
+      setReloadNonce((n) => n + 1);
+    }
+  };
+
+  /** 草稿卡片「删除」：直接删除草稿（与草稿箱里的删除一致） */
+  const deleteDraftCard = async (m: MessageDetail) => {
+    if (quick?.seed.draftId === m.id) {
+      quickHandle.current = null;
+      setQuick(null);
+    }
+    try {
+      await api.deleteDraft(m.id);
+      void refreshFolders();
+      void refreshList();
+      setReloadNonce((n) => n + 1);
+    } catch (e) {
+      toast.push(t("opFailed", { e: String(e) }), "error");
+    }
+  };
+
+  // 切换到别的会话（或关闭阅读）时，小窗自动存草稿并关闭
+  useEffect(() => {
+    if (quick && quick.seed.threadId !== activeSummary?.threadId) closeQuick();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSummary?.threadId]);
+
+  const quickCtl: QuickCtl = {
+    open: quick,
+    handle: quickHandle,
+    close: closeQuick,
+    send: () => void sendQuickNow(),
+    popOut: popOutQuick,
+  };
+
+  // ---------------- 阅读区动作 ----------------
+  const activeDetailTargets = (): MessageSummary[] => (activeSummary ? [activeSummary] : []);
+
+  const readerActions: ReaderActions = {
+    archive: () => doArchive(activeDetailTargets()),
+    trash: () => doTrash(activeDetailTargets()),
+    snooze: (rect) => activeSummary && setSnoozeMenu({ ids: [activeSummary], rect }),
+    toggleStar: () => doToggleStar(activeDetailTargets()),
+    togglePin: () => doTogglePin(activeDetailTargets()),
+    markUnread: () => doSetSeen(activeDetailTargets(), false),
+    toggleRead: () => activeSummary && doSetSeen([activeSummary], !activeSummary.seen),
+    close: () => {
+      setActiveId(undefined);
+      setActiveSummary(undefined);
+    },
+    moveTo: (folderId) => doMove(activeDetailTargets(), folderId),
+    spam: () => doSpam(activeDetailTargets()),
+    block: (scope) => doBlock(activeDetailTargets(), scope),
+    reply: (all) => openQuickFor(all ? "reply-all" : "reply"),
+    forward: () => openQuickFor("forward"),
+    resend: () => {
+      const m = latestDetail();
+      if (m) openResend(m);
+    },
+    openLink: (url) => {
+      api.openLink(url).catch((e) => toast.push(String(e), "error"));
+    },
+    openAttachment: (msgId, att) => {
+      api
+        .openAttachment(msgId, att.id)
+        .then(() => toast.push(t("attachmentOpened"), "success", undefined, 2200))
+        .catch((e) => toast.push(String(e), "error"));
+    },
+    saveAttachment: async (msgId, att) => {
+      try {
+        const dest = await api.pickSavePath(att.filename);
+        if (!dest) return;
+        await api.saveAttachment(msgId, att.id, dest);
+        toast.push(t("attachmentSaved"), "success", undefined, 2200);
+      } catch (e) {
+        toast.push(String(e), "error");
+      }
+    },
+    loadRemote: async (msgId) => {
+      try {
+        const html = await api.loadRemoteImages(msgId);
+        setRemoteHtml((r) => ({ ...r, [msgId]: html }));
+      } catch (e) {
+        toast.push(String(e), "error");
+      }
+    },
+    alwaysLoadRemote: async (msgId) => {
+      onSettings({ ...settings, loadRemoteImages: "always" });
+      try {
+        const html = await api.loadRemoteImages(msgId);
+        setRemoteHtml((r) => ({ ...r, [msgId]: html }));
+      } catch (e) {
+        toast.push(String(e), "error");
+      }
+    },
+    editDraft: (m) => editDraftCard(m),
+    sendDraft: (m) => void sendDraftCard(m),
+    deleteDraft: (m) => void deleteDraftCard(m),
+    unsnooze: () => doSnooze(activeDetailTargets(), undefined),
+  };
+
+  const listActions: ListActions = {
+    archive: (m) => doArchive([m]),
+    trash: (m) => doTrash([m]),
+    snooze: (m, rect) => setSnoozeMenu({ ids: [m], rect }),
+    togglePin: (m) => doTogglePin([m]),
+    toggleStar: (m) => doToggleStar([m]),
+    toggleRead: (m) => doSetSeen([m], !m.seen),
+    block: (m) => doBlock([m]),
+    moveTo: (m, folderId) => void doMove([m], folderId),
+  };
+
+  const onRowClick = (m: MessageSummary, mods: { shift: boolean; toggle: boolean }) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (mods.shift && (selectedRef.current.size || activeId)) {
+        const items = listRef.current.items;
+        const anchor = items.findIndex((x) => x.id === (activeId ?? [...prev].slice(-1)[0]));
+        const cur = items.findIndex((x) => x.id === m.id);
+        if (anchor >= 0 && cur >= 0) {
+          const [a, b] = anchor < cur ? [anchor, cur] : [cur, anchor];
+          for (let i = a; i <= b; i++) next.add(items[i].id);
+        } else next.add(m.id);
+      } else if (mods.toggle) {
+        // 普通点击只是打开邮件（当前项），第一次 ⌘ 多选时把当前项一并选中
+        if (next.size === 0 && activeId && activeId !== m.id) next.add(activeId);
+        if (next.has(m.id)) next.delete(m.id);
+        else next.add(m.id);
+      }
+      return next;
+    });
+  };
+
+  const batch = (action: "archive" | "trash" | "read" | "unread" | "star" | "snooze", rect?: DOMRect) => {
+    const items = selectedItems();
+    if (!items.length) return;
+    if (action === "archive") void doArchive(items);
+    else if (action === "trash") void doTrash(items);
+    else if (action === "read") void doSetSeen(items, true);
+    else if (action === "unread") void doSetSeen(items, false);
+    else if (action === "star") void doToggleStar(items);
+    else if (action === "snooze" && rect) setSnoozeMenu({ ids: items, rect });
+  };
+
+  // ---------------- 键盘快捷键 ----------------
+  const overlayOpen = hasOpenOverlay(!!compose, settingsOpen, addOpen, !!snoozeMenu, !!blockReq || !!ruleReq, !!dateReq, shortcutsOpen);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (overlayOpen) return;
+      if (e.metaKey && e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen(true);
+        return;
+      }
+      if (e.metaKey && e.shiftKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        toggleTheme();
+        return;
+      }
+      if (e.metaKey && !e.altKey && !e.ctrlKey && (e.key === "=" || e.key === "+" || e.key === "-" || e.key === "0")) {
+        e.preventDefault();
+        const order: Settings["uiScale"][] = ["small", "standard", "large"];
+        const cur = order.indexOf(settings.uiScale);
+        const next = e.key === "0" ? "standard" : e.key === "-" ? order[Math.max(0, cur - 1)] : order[Math.min(2, cur + 1)];
+        if (next !== settings.uiScale) onSettings({ ...settings, uiScale: next });
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTyping(e.target)) {
+        if (e.key === "Escape") (e.target as HTMLElement).blur();
+        return;
+      }
+      const items = listRef.current.items;
+      const idx = items.findIndex((x) => x.id === activeId);
+      const key = e.key;
+
+      if (chordG.current) {
+        chordG.current = false;
+        window.clearTimeout(chordTimer.current);
+        if (key === "i") {
+          e.preventDefault();
+          setMailbox({ kind: "role", role: "inbox" });
+        }
+        return;
+      }
+
+      const move = (next: MessageSummary | undefined) => {
+        if (next) openMessage(next);
+      };
+      switch (actionForKey(key) ?? key) {
+        case "next":
+          e.preventDefault();
+          move(items[Math.min(items.length - 1, idx + 1)] ?? items[0]);
+          break;
+        case "prev":
+          e.preventDefault();
+          move(items[Math.max(0, idx - 1)] ?? items[0]);
+          break;
+        case "open":
+          if (!activeSummary && items[0]) openMessage(items[0]);
+          break;
+        case "archive":
+          void doArchive(targets());
+          break;
+        case "block":
+          doBlock(targets());
+          break;
+        case "delete":
+          e.preventDefault();
+          void doTrash(targets());
+          break;
+        case "star":
+          void doToggleStar(targets());
+          break;
+        case "help":
+          setShortcutsOpen(true);
+          break;
+        case "pin":
+          void doTogglePin(targets());
+          break;
+        case "unread":
+          if (activeSummary) void doSetSeen([activeSummary], !activeSummary.seen);
+          break;
+        case "snooze":
+          if (activeSummary) {
+            const el = document.querySelector<HTMLElement>(`[data-id="${activeSummary.id}"]`);
+            const rect = el?.getBoundingClientRect() ?? new DOMRect(window.innerWidth / 2, 120, 0, 0);
+            setSnoozeMenu({ ids: targets(), rect });
+          }
+          break;
+        case "reply":
+          readerActions.reply(false);
+          break;
+        case "replyAll":
+          readerActions.reply(true);
+          break;
+        case "forward":
+          readerActions.forward();
+          break;
+        case "compose":
+          openCompose();
+          break;
+        case "search":
+          e.preventDefault();
+          // 列表头部的搜索收成图标：由 MessageList 监听此事件展开并聚焦
+          window.dispatchEvent(new Event("mail:search"));
+          break;
+        case "g":
+          chordG.current = true;
+          window.clearTimeout(chordTimer.current);
+          chordTimer.current = window.setTimeout(() => (chordG.current = false), 900);
+          break;
+        case "Escape":
+          if (selectedRef.current.size) setSelected(new Set());
+          break;
+        default:
+          break;
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  // ---------------- 布局拖拽 ----------------
+  const startDrag = (edge: "sb" | "ls") => (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const start = layout[edge];
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      setLayout((l) => {
+        const next = edge === "sb" ? Math.min(340, Math.max(180, start + dx)) : Math.min(640, Math.max(280, start + dx));
+        return { ...l, [edge]: next };
+      });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setLayout((l) => {
+        localStorage.setItem(LAYOUT_KEY, JSON.stringify(l));
+        return l;
+      });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  // 第 8 轮 (4)：窗口拖动兜底（点过邮件正文 iframe 后仍能拖动顶部空白，见 windowDrag.ts）
+  useEffect(() => installWindowDrag(), []);
+
+  // 第 38 节：阅读区与列表的「创建规则」都通过这个窗口事件打开规则弹窗
+  useEffect(() => {
+    const onCreate = (e: Event) => {
+      const m = (e as CustomEvent<MessageSummary>).detail;
+      setRuleReq({ message: { accountId: m.accountId, from: m.from, subject: m.subject } });
+    };
+    window.addEventListener("mail:create-rule", onCreate);
+    return () => window.removeEventListener("mail:create-rule", onCreate);
+  }, []);
+
+  // ---------------- 派生数据 ----------------
+  // 第 37 节：停用账号的侧栏、角标、写信发件人都不含它（聚合视图与搜索由后端排除）
+  const activeAccounts = useMemo(() => accounts.filter((a) => a.enabled), [accounts]);
+  const activeFolders = useMemo(() => {
+    const on = new Set(activeAccounts.map((a) => a.id));
+    return folders.filter((f) => on.has(f.accountId));
+  }, [folders, activeAccounts]);
+  const unreadTotal = useMemo(() => activeFolders.filter((f) => f.role === "inbox").reduce((n, f) => n + f.unread, 0), [activeFolders]);
+  // 第 32 节：程序坞图标角标 = 所有收件箱未读总数（0 时清除）。新邮件到达 / 读过邮件后 folders 刷新，角标跟着变
+  useEffect(() => {
+    if (!api.isTauri()) return;
+    // 走 Rust 命令设置并写日志（原先前端直接调用，失败被吞掉，看不出原因）
+    api.frontendLog(`角标：未读 ${unreadTotal}`);
+    api.setDockBadge(unreadTotal).catch((e) => api.frontendLog(`程序坞角标设置失败：${String(e)}`));
+  }, [unreadTotal]);
+  const scheduledCount = outbox.filter((x) => x.status !== "sent" && x.sendAt - Date.now() > 60_000).length;
+  const outboxFailed = outbox.filter((x) => x.status === "failed");
+  const hasAccounts = accounts.length > 0;
+  const syncingNow = syncing || accounts.some((a) => a.status === "syncing");
+
+  const toggleTheme = () => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const isDark = settings.theme === "dark" || (settings.theme === "system" && mq.matches);
+    onSettings({ ...settings, theme: isDark ? "light" : "dark" });
+  };
+  const isDarkNow = settings.theme === "dark" || (settings.theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+
+  const listTitle = (() => {
+    switch (mailbox.kind) {
+      case "role": {
+        const base = mailbox.role === "inbox" ? "unified" : mailbox.role === "sent" ? "sent" : mailbox.role === "drafts" ? "drafts" : mailbox.role === "archive" ? "archive" : mailbox.role === "junk" ? "junk" : "trash";
+          // 主标题只放视图名；账号信息放副标题（第 14 节），单账号视图绝不显示「统一」
+        return t(base);
+      }
+      case "pinned":
+        return t("pinned");
+      case "snoozed":
+        return t("snoozed");
+      case "flagged":
+        return t("flagged");
+      case "scheduled":
+        return t("scheduled");
+      case "everything":
+        return t("search_results");
+      case "folder":
+        return folders.find((f) => f.id === mailbox.folderId)?.name ?? "";
+    }
+  })();
+
+  const listSubtitle = (() => {
+    const accId =
+      mailbox.kind === "role" || mailbox.kind === "pinned"
+        ? mailbox.accountId
+        : mailbox.kind === "folder"
+          ? folders.find((f) => f.id === mailbox.folderId)?.accountId
+          : undefined;
+    const scope = accId
+      ? (accounts.find((a) => a.id === accId)?.email ?? "")
+      : accounts.length === 1
+        ? accounts[0].email
+        : t("allAccounts");
+    if (!list.loaded) return scope;
+    const count = t("countUnit", { n: msgTotal });
+    return scope ? `${scope} · ${count}` : count;
+  })();
+
+  const showRecipient = (mailbox.kind === "role" && (mailbox.role === "sent" || mailbox.role === "drafts"))
+    || (mailbox.kind === "folder" && folders.find((f) => f.id === mailbox.folderId)?.role === "sent");
+
+  const setSidebarHidden = (hidden: boolean) => {
+    setLayout((l) => {
+      const next = { ...l, sbHidden: hidden };
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const doSync = async (accountId?: string) => {
+    setSyncing(true);
+    try {
+      await api.syncNow(accountId);
+    } catch (e) {
+      toast.push(String(e), "error");
+    } finally {
+      window.setTimeout(() => setSyncing(false), 900);
+    }
+  };
+
+  // ---------------- 原生菜单（src/menu.ts，第 14 节）----------------
+  // 订阅只挂一次；回调经 ref 取每次渲染的最新闭包（settings、选中项等），避免拿到旧值。
+  const menuActions = useRef<MenuHandlers>({});
+  const goMailbox = (m: MailboxRef) => {
+    setMailbox(m);
+    setActiveId(undefined);
+    setActiveSummary(undefined);
+  };
+  const stepScale = (dir: 1 | -1 | 0) => {
+    const order: Settings["uiScale"][] = ["small", "standard", "large"];
+    const cur = order.indexOf(settings.uiScale);
+    const next = dir === 0 ? "standard" : order[Math.min(2, Math.max(0, cur + dir))];
+    if (next !== settings.uiScale) onSettings({ ...settings, uiScale: next });
+  };
+  // 菜单动作作用于「选中项，没有选中则为当前邮件」，与快捷键一致
+  const onTargets = (fn: (items: MessageSummary[]) => unknown) => () => {
+    const items = targets();
+    if (items.length) void fn(items);
+  };
+  menuActions.current = {
+    settings: () => setSettingsOpen(true),
+    compose: () => openCompose(),
+    "add-account": () => setAddOpen(true),
+    sync: () => void doSync(),
+    // 列表搜索由 MessageList 监听 mail:search 展开并聚焦
+    find: () => window.dispatchEvent(new Event("mail:search")),
+    reply: () => readerActions.reply(false),
+    "reply-all": () => readerActions.reply(true),
+    forward: () => readerActions.forward(),
+    archive: onTargets((items) => doArchive(items)),
+    delete: onTargets((items) => doTrash(items)),
+    "mark-unread": onTargets((items) => doSetSeen(items, false)),
+    pin: onTargets((items) => doTogglePin(items)),
+    star: onTargets((items) => void doToggleStar(items)),
+    snooze: onTargets((items) => {
+      const el = activeId ? document.querySelector<HTMLElement>(`[data-id="${activeId}"]`) : null;
+      setSnoozeMenu({ ids: items, rect: el?.getBoundingClientRect() ?? new DOMRect(window.innerWidth / 2, 120, 0, 0) });
+    }),
+    "block-sender": onTargets((items) => doBlock(items)),
+    "toggle-theme": () => toggleTheme(),
+    "zoom-in": () => stepScale(1),
+    "zoom-out": () => stepScale(-1),
+    "zoom-reset": () => stepScale(0),
+    "toggle-sidebar": () => setSidebarHidden(!layout.sbHidden),
+    shortcuts: () => setShortcutsOpen(true),
+    accounts: () => setSettingsOpen(true),
+    "command-palette": () => window.dispatchEvent(new Event(PALETTE_EVENT)),
+    print: () => readerCmd("print"),
+    "export-eml": () => readerCmd("export-eml"),
+    "export-pdf": () => readerCmd("export-pdf"),
+    "export-html": () => readerCmd("export-html"),
+    "view-unread": () => setUnreadOnly((v) => !v),
+    "view-threaded": () => onSettings({ ...settings, threaded: !settings.threaded }),
+    "go-inbox": () => goMailbox({ kind: "role", role: "inbox" }),
+    "go-pinned": () => goMailbox({ kind: "pinned" }),
+    "go-drafts": () => goMailbox({ kind: "role", role: "drafts" }),
+    "go-sent": () => goMailbox({ kind: "role", role: "sent" }),
+    "go-archive": () => goMailbox({ kind: "role", role: "archive" }),
+    "go-snoozed": () => goMailbox({ kind: "snoozed" }),
+    "go-spam": () => goMailbox({ kind: "role", role: "junk" }),
+    "go-trash": () => goMailbox({ kind: "role", role: "trash" }),
+    // 按日期归档的范围选择在列表头部的 ⌄ 菜单里，由 MessageList 监听此事件打开
+    "archive-by-date": () => window.dispatchEvent(new Event("mail:archive-by-date")),
+    "block-domain": () => readerCmd("block-domain"),
+    "mark-spam": () => readerCmd("spam"),
+    // 移到…需要文件夹列表：打开命令面板，面板里「移动到…」动态项按当前账号生成
+    "move-to": () => window.dispatchEvent(new Event(PALETTE_EVENT)),
+  };
+  useEffect(() => {
+    const handlers = Object.fromEntries(MENU_IDS.map((id) => [id, () => menuActions.current[id]?.()])) as MenuHandlers;
+    return onMenu(handlers);
+  }, []);
+  // 「信息」菜单的 enabled 状态随是否有当前邮件变化
+  useEffect(() => {
+    void setMenuState(!!activeSummary);
+  }, [activeSummary]);
+
+  const readerSummary = activeSummary;
+
+  return (
+    <div className="app">
+      <div
+        className={`workspace${layout.sbHidden ? " sb-hidden" : ""}`}
+        style={{ ["--sb" as string]: `${layout.sbHidden ? 0 : layout.sb}px`, ["--ls" as string]: `${layout.ls}px` }}
+      >
+        <Sidebar
+          accounts={activeAccounts}
+          folders={activeFolders}
+          mailbox={mailbox}
+          counts={{ unread: unreadTotal, snoozed: snoozedCount, scheduled: scheduledCount }}
+          onSelect={(m) => {
+            setMailbox(m);
+            setActiveId(undefined);
+            setActiveSummary(undefined);
+          }}
+          onSettings={() => setSettingsOpen(true)}
+          onSync={() => void doSync()}
+          onSyncAccount={(id) => void doSync(id)}
+          onHide={() => setSidebarHidden(true)}
+          hidden={!!layout.sbHidden}
+          syncing={syncingNow}
+          dark={isDarkNow}
+          onToggleTheme={toggleTheme}
+        />
+
+        {mailbox.kind === "scheduled" ? (
+          <OutboxPane
+            items={outbox.filter((x) => x.status !== "sent")}
+            onCancel={async (id) => {
+              try {
+                const draft = await api.cancelSend(id);
+                setCompose({ mode: "draft", draft, bodyHtml: draft.html });
+                void refreshFolders();
+              } catch (e) {
+                toast.push(`${t("undoFailed")}：${String(e)}`, "error");
+              }
+            }}
+            onRetry={(id) => api.retrySend(id).catch((e) => toast.push(String(e), "error"))}
+            failedCount={outboxFailed.length}
+          />
+        ) : (
+          <MessageList
+            title={listTitle}
+            subtitle={listSubtitle}
+            folders={folders}
+            onArchiveRange={(r) => void requestArchiveByDate(r)}
+            items={list.items}
+            total={list.total}
+            loading={!list.loaded}
+            loadingMore={loadingMore}
+            hasMore={list.items.length < list.total}
+            activeId={activeId}
+            selected={selected}
+            accounts={accounts}
+            showRecipient={showRecipient}
+            draftMode={mailbox.kind === "role" && mailbox.role === "drafts"}
+            search={search}
+            searchAccount={searchAccount}
+            onSearchAccount={setSearchAccount}
+            unreadOnly={unreadOnly}
+            actions={listActions}
+            onSearch={setSearch}
+            onToggleUnread={() => setUnreadOnly((v) => !v)}
+            pinnedFirst={pinnedFirst}
+            onTogglePinnedFirst={() => setPinnedFirst((v) => !v)}
+            onOpen={openMessage}
+            onRowClick={onRowClick}
+            onLoadMore={loadMore}
+            onClearSelection={() => setSelected(new Set())}
+            onBatch={batch}
+            onRefresh={() => void doSync()}
+            searchRef={searchRef}
+            emptyTitle={t(emptyCopyFor(mailbox)[0])}
+            emptyHint={!hasAccounts ? t("noAccountBody") : t(emptyCopyFor(mailbox)[1])}
+            leaving={leaving}
+            scale={UI_SCALE_FACTOR[settings.uiScale]}
+            inboxZero={mailbox.kind === "role" && mailbox.role === "inbox" && !search && !unreadOnly}
+            onCompose={openCompose}
+            sidebarHidden={!!layout.sbHidden}
+            onShowSidebar={() => setSidebarHidden(false)}
+            showSenderIcons={settings.showSenderIcons}
+          />
+        )}
+
+        <Reader
+          summary={readerSummary}
+          thread={thread}
+          loading={threadLoading}
+          error={threadError}
+          accounts={accounts}
+          folders={folders}
+          remoteHtml={remoteHtml}
+          dark={isDarkNow}
+          actions={readerActions}
+          quick={quickCtl}
+          onRetry={() => setReloadNonce((n) => n + 1)}
+          lang={lang}
+        />
+
+        {!layout.sbHidden && <Resizer onPointerDown={startDrag("sb")} style={{ left: `calc(var(--sb) - 3px)` }} label="sidebar" />}
+        <Resizer onPointerDown={startDrag("ls")} style={{ left: `calc(var(--sb) + var(--ls) - 3px)` }} label="list" />
+
+        {!hasAccounts && (
+          <div className="welcome">
+            <img src="/logo.svg" alt="" width={64} height={64} />
+            <h2>{t("noAccountTitle")}</h2>
+            <p>{t("noAccountBody")}</p>
+            <button className="btn primary" onClick={() => setAddOpen(true)}>
+              {t("addAccount")}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 底部提示栈：发送撤回条在下，归档条依次排在上面，互不遮挡 */}
+      {archives.map((note, j) => (
+        <ArchiveBar
+          key={note.key}
+          offset={undos.length + j}
+          count={note.count}
+          onUndo={() => void undoArchive(note)}
+          onDismiss={() => dropArchive(note.key)}
+        />
+      ))}
+
+      {dateReq && (
+        <DateArchiveDialog req={dateReq} onCancel={() => setDateReq(null)} onConfirm={() => void confirmArchiveByDate()} />
+      )}
+
+      {ruleReq && (
+        <RuleDialog
+          req={ruleReq}
+          accounts={activeAccounts}
+          folders={folders}
+          onClose={() => setRuleReq(null)}
+          onDone={() => {
+            setRuleReq(null);
+            void refreshFolders();
+            void refreshList();
+          }}
+          onError={(m) => toast.push(m, "error")}
+          onSuccess={(m) => toast.push(m, "success", undefined, 2600)}
+        />
+      )}
+
+      {blockReq && (
+        <BlockDialog
+          req={blockReq}
+          accounts={accounts}
+          blockAction={settings.blockAction}
+          onClose={() => setBlockReq(null)}
+          onDone={(ids) => {
+            setBlockReq(null);
+            afterBlock(ids);
+          }}
+          onError={(m) => toast.push(m, "error")}
+          onSuccess={(m) => toast.push(m, "success", undefined, 2600)}
+        />
+      )}
+
+      {undos.map((u, i) => (
+        <UndoBar
+          key={u.item.id}
+          offset={i}
+          item={u.item}
+          scheduled={u.scheduled}
+          totalMs={u.totalMs}
+          onUndo={() => void undoSend(u.item.id)}
+          onRetry={() => api.retrySend(u.item.id)}
+          onDismiss={() => setUndos((us) => us.filter((x) => x.item.id !== u.item.id))}
+        />
+      ))}
+
+      {compose && (
+        <Compose
+          accounts={activeAccounts}
+          initial={compose}
+          undoSeconds={settings.undoSendSeconds}
+          onClose={() => {
+            setCompose(null);
+            void refreshList();
+          }}
+          onSend={sendDraft}
+          onDiscard={async (draftId) => {
+            setCompose(null);
+            if (draftId) {
+              try {
+                await api.deleteDraft(draftId);
+              } catch (e) {
+                toast.push(String(e), "error");
+              }
+            }
+            void refreshList();
+          }}
+          onDraftSaved={() => void refreshFolders()}
+          onError={(msg) => toast.push(msg, "error")}
+        />
+      )}
+
+      {snoozeMenu && (
+        <SnoozeMenu
+          rect={snoozeMenu.rect}
+          onClose={() => setSnoozeMenu(null)}
+          onPick={(until) => {
+            const ids = snoozeMenu.ids;
+            setSnoozeMenu(null);
+            void doSnooze(ids, until);
+          }}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsPanel
+          accounts={accounts}
+          settings={settings}
+          onSettings={onSettings}
+          onRefreshLists={() => {
+            void refreshList();
+            void refreshFolders();
+          }}
+          onAccountsChanged={refreshAccounts}
+          onAddAccount={() => {
+            setSettingsOpen(false);
+            setAddOpen(true);
+          }}
+          onClose={() => setSettingsOpen(false)}
+          onError={(m) => toast.push(m, "error")}
+          onSuccess={(m) => toast.push(m, "success", undefined, 2200)}
+        />
+      )}
+
+      {addOpen && (
+        <AddAccount
+          onClose={() => setAddOpen(false)}
+          onDone={() => {
+            void refreshAccounts();
+            void refreshFolders();
+          }}
+          onError={(m) => toast.push(m, "error")}
+        />
+      )}
+
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+
+      <CommandPalette
+        activeSummary={activeSummary}
+        folders={folders}
+        onRun={(id) => (menuActions.current as Record<string, (() => void) | undefined>)[id]?.()}
+      />
+      <Toasts />
+      <TooltipLayer />
+    </div>
+  );
+}
+
+function Resizer({ onPointerDown, style, label }: { onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void; style: CSSProperties; label: string }) {
+  return <div className="resizer" role="separator" aria-label={label} aria-orientation="vertical" style={style} onPointerDown={onPointerDown} />;
+}
+
+function OutboxPane({
+  items,
+  onCancel,
+  onRetry,
+  failedCount,
+}: {
+  items: OutboxItem[];
+  onCancel: (id: Id) => void;
+  onRetry: (id: Id) => void;
+  failedCount: number;
+}) {
+  const { t, lang } = useT();
+  const sorted = [...items].sort((a, b) => a.sendAt - b.sendAt);
+  return (
+    <section className="list-pane">
+      <header className="list-head drag-host">
+        <div className="drag-strip" data-tauri-drag-region aria-hidden="true" />
+        <div className="list-title-row">
+          <h2 className="list-title">{t("scheduled")}</h2>
+          <span className="list-count">{items.length || ""}</span>
+          {failedCount > 0 && <span className="fail-pill">{t("outboxFailed")} {failedCount}</span>}
+        </div>
+      </header>
+      <div className="list-scroll">
+        {sorted.length === 0 && (
+          <div className="empty-state">
+            <div className="empty-art" aria-hidden="true">
+              <Icon name="calendar" size={30} strokeWidth={1.4} />
+            </div>
+            <div className="empty-title">{t("emptyScheduled")}</div>
+            <div className="empty-hint">{t("emptyScheduledHint")}</div>
+          </div>
+        )}
+        {sorted.map((it) => (
+          <div className="row outbox-row" key={it.id}>
+            <div className="row-dot" />
+            <div className="row-main">
+              <div className="row-top">
+                <span className="row-from-text">{it.draft.to.map(addressLabel).join(", ") || "—"}</span>
+                <span className="row-time">{formatDateTime(it.sendAt, lang)}</span>
+              </div>
+              <div className="row-subject">{it.draft.subject || t("noSubject")}</div>
+              <div className="row-snippet">
+                {it.status === "failed" ? <span className="err-text">{it.error}</span> : t("pendingScheduled")}
+              </div>
+            </div>
+            <div className="outbox-actions">
+              {it.status === "failed" && (
+                <button className="btn small" onClick={() => onRetry(it.id)}>
+                  {t("retrySend")}
+                </button>
+              )}
+              <button className="btn small" onClick={() => onCancel(it.id)}>
+                {t("cancelSchedule")}
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}

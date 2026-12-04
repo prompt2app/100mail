@@ -1,0 +1,235 @@
+/* 第三轮 §27 列表头部图标大小+ §29 搜索页。main.tsx 最后引入。 */
+
+/* §27：开关 30×16（圆钮 14，✓ 8px）；搜索/写信/⋯ 图标 20px、颜色 --text-2；相邻按钮中心距 40px（32 宽 + 8 间距） */
+.list-pane .list-head.r2-head.r15-head .r15-actions {
+  gap: calc(8px * var(--ui-scale));
+}
+.list-pane .list-head.r2-head.r15-head .r15-ibtn {
+  color: var(--text-2);
+}
+.list-pane .list-head.r2-head.r15-head .r15-ibtn svg {
+  width: calc(20px * var(--ui-scale));
+  height: calc(20px * var(--ui-scale));
+}
+.list-pane .list-head.r2-head.r15-head .r15-switch {
+  width: calc(30px * var(--ui-scale));
+  height: calc(16px * var(--ui-scale));
+  min-width: 0;
+  margin: 0;
+  border-radius: 999px;
+}
+.list-pane .list-head.r2-head.r15-head .r15-switch-knob {
+  top: calc(1px * var(--ui-scale));
+  left: calc(1px * var(--ui-scale));
+  width: calc(14px * var(--ui-scale));
+  height: calc(14px * var(--ui-scale));
+}
+.list-pane .list-head.r2-head.r15-head .r15-switch-knob svg {
+  width: calc(8px * var(--ui-scale));
+  height: calc(8px * var(--ui-scale));
+}
+.list-pane .list-head.r2-head.r15-head .r15-switch.on .r15-switch-knob {
+  transform: translateX(calc(14px * var(--ui-scale)));
+}
+
+/* §29：搜索框在列表头部展开，圆角 + 主色描边 */
+.list-pane .search-box.r7-search-big {
+  height: calc(32px * var(--ui-scale));
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1.5px solid var(--accent);
+  background: var(--pane);
+  color: var(--text-2);
+  box-shadow: none;
+}
+.list-pane .search-box.r7-search-big input {
+  font-size: calc(14px * var(--ui-scale));
+}
+.list-pane .search-box.r7-search-big:focus-within {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.list-pane .search-box.r7-search-big .clear-search {
+  width: 18px;
+  height: 18px;
+}
+
+/* 账号筛选下拉：「全部账号 ⇕」 */
+.sx-acc {
+  position: relative;
+  flex: none;
+  margin-left: 2px;
+}
+.sx-acc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  max-width: 200px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: calc(12px * var(--ui-scale));
+  cursor: pointer;
+}
+.sx-acc-btn:hover,
+.sx-acc-btn.open {
+  background: var(--hover);
+  color: var(--text);
+}
+.sx-acc-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sx-acc-menu {
+  top: calc(100% + 4px);
+  right: 0;
+  left: auto;
+  min-width: 180px;
+  max-width: 260px;
+  max-height: 280px;
+  overflow: auto;
+  z-index: 70;
+}
+.sx-acc-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sx-acc-item.on {
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+/* 搜索页主体（列表区） */
+.list-scroll.sx-scroll {
+  padding: 8px 14px 18px;
+}
+.sx-home {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sx-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+}
+.sx-title {
+  font-size: calc(12px * var(--ui-scale));
+  font-weight: 600;
+  color: var(--text-2);
+}
+.sx-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text);
+  font-size: calc(12.5px * var(--ui-scale));
+  cursor: pointer;
+}
+.sx-chip svg {
+  flex: none;
+  color: var(--faint);
+}
+.sx-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sx-chip:hover {
+  background: var(--selected);
+}
+.sx-clear {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: calc(12px * var(--ui-scale));
+  cursor: pointer;
+}
+.sx-empty {
+  font-size: calc(12.5px * var(--ui-scale));
+  color: var(--faint);
+}
+.sx-tips-title {
+  margin-top: 8px;
+}
+.sx-tips {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sx-tip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: calc(13px * var(--ui-scale));
+  text-align: left;
+  cursor: pointer;
+}
+.sx-tip:hover {
+  background: var(--hover);
+}
+.sx-tip-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+.sx-tip-ico.blue { background: rgba(61, 155, 255, 0.14); color: #1f6fd1; }
+.sx-tip-ico.green { background: rgba(48, 164, 108, 0.14); color: #238552; }
+.sx-tip-ico.amber { background: rgba(245, 165, 36, 0.16); color: #b86e00; }
+.sx-tip-ico.red { background: rgba(229, 72, 77, 0.12); color: #c9353a; }
+.sx-tip-ico.teal { background: rgba(20, 160, 170, 0.14); color: #0f7f88; }
+:root[data-theme="dark"] .sx-tip-ico.blue { color: #6cb4ff; }
+:root[data-theme="dark"] .sx-tip-ico.green { color: #5fd39a; }
+:root[data-theme="dark"] .sx-tip-ico.amber { color: #f7bd5a; }
+:root[data-theme="dark"] .sx-tip-ico.red { color: #ff8a8e; }
+:root[data-theme="dark"] .sx-tip-ico.teal { color: #5fd0d8; }
+.sx-tip-syntax {
+  font-family: var(--mono);
+  font-size: calc(12px * var(--ui-scale));
+  color: var(--text);
+  background: none;
+  padding: 0;
+}
+.sx-tip-desc {
+  margin-left: 2px;
+  color: var(--faint);
+  font-size: calc(12px * var(--ui-scale));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

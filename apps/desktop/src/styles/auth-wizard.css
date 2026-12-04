@@ -1,0 +1,222 @@
+/* 添加账号 / 授权码向导（第二轮 §12、§13）。自有命名空间 aw-*，不改 global.css。
+   圆角：弹窗 12 / 分组 10 / 按钮输入框 8 / 小标签 6；描边一律 1px 发丝线；动效 120–180ms ease-out。 */
+
+.aw-dialog {
+  --aw-hair: rgba(0, 0, 0, 0.08);
+  --aw-fill: rgba(127, 127, 127, 0.1);
+  --aw-hover: rgba(127, 127, 127, 0.12);
+  --aw-ok: var(--ok, #16a34a);
+  --aw-bad: var(--danger, #e5484d);
+  box-sizing: border-box;
+  width: min(420px, calc(100vw - 48px));
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 24px;
+  border-radius: 12px;
+  background: var(--pane, #fff);
+  color: var(--text, #1b1d22);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.05), 0 10px 30px rgba(0, 0, 0, 0.18);
+  animation: aw-pop 150ms ease-out both;
+  font-size: 13px;
+  line-height: 1.45;
+}
+:root[data-theme="dark"] .aw-dialog {
+  --aw-hair: rgba(255, 255, 255, 0.08);
+  --aw-fill: rgba(255, 255, 255, 0.06);
+  --aw-hover: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 12px 36px rgba(0, 0, 0, 0.5);
+}
+@keyframes aw-pop {
+  from { opacity: 0; transform: scale(0.98); }
+  to { opacity: 1; transform: scale(1); }
+}
+.aw-dialog :is(button, input, [role="listitem"]):focus-visible,
+.aw-backdrop :is(button, input):focus-visible {
+  outline: 2px solid var(--accent, #0053ce);
+  outline-offset: 2px;
+}
+.aw-dialog :is(button, input):focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* 向导三步共用固定高度：切换步骤时弹窗顶边不再跳动（第 13 节验收 9） */
+.aw-wizard { height: var(--aw-wizard-h, 480px); }
+.aw-head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.aw-title { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: 0; }
+.aw-grow { flex: 1; }
+.aw-icon-btn {
+  width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--faint, #858c97); font-size: 18px; line-height: 1; cursor: pointer;
+  display: inline-grid; place-items: center;
+}
+.aw-icon-btn:hover { background: var(--aw-hover); color: var(--text, #1b1d22); }
+
+.aw-body { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+.aw-muted { color: var(--faint, #858c97); margin: 0; }
+.aw-small { font-size: 12px; }
+.aw-ok { color: var(--aw-ok); margin: 0; }
+.aw-hint { margin: 4px 0 0; }
+/* 添加账号选择页：说明紧跟标题下方 4px，说明与选项之间 16px（第 12 节） */
+.aw-chooser .aw-body { margin-top: 0; gap: 0; }
+.aw-chooser .aw-head { min-height: 0; height: 20px; }
+.aw-chooser .aw-title { line-height: 20px; }
+.aw-chooser .aw-hint { margin: 4px 0 16px; }
+.aw-foot {
+  display: flex; align-items: center; gap: 6px; margin: 4px 0 0;
+  color: var(--faint, #858c97); font-size: 12px;
+}
+
+/* 分组列表（选择邮箱类型） */
+.aw-group {
+  border: 1px solid var(--aw-hair); border-radius: 10px; overflow: hidden;
+  display: flex; flex-direction: column; margin-top: 4px;
+}
+.aw-row {
+  position: relative; display: flex; align-items: center; gap: 12px;
+  height: 52px; padding: 0 12px; border: 0; background: transparent; color: inherit;
+  text-align: left; cursor: pointer; transition: background 120ms ease-out;
+}
+.aw-row + .aw-row::before {
+  content: ""; position: absolute; top: 0; left: 52px; right: 0; height: 1px; background: var(--aw-hair);
+}
+.aw-row:hover { background: var(--aw-hover); }
+.aw-row:active { background: var(--aw-fill); }
+.aw-row-txt { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.aw-row-t { font-size: 14px; font-weight: 500; }
+.aw-row-s { font-size: 12px; color: var(--faint, #858c97); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aw-chev { color: var(--faint, #858c97); flex-shrink: 0; }
+
+/* 服务商图标块 */
+.aw-ico {
+  display: inline-grid; place-items: center; flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+}
+.aw-ico.google { background: #fff; box-shadow: inset 0 0 0 1px var(--aw-hair); }
+
+/* 授权码向导 */
+.aw-progress { display: flex; align-items: center; list-style: none; margin: 12px 0 0; padding: 0; gap: 0; }
+.aw-progress li { display: flex; align-items: center; gap: 6px; color: var(--faint, #858c97); font-size: 12px; }
+.aw-progress li + li::before { content: ""; width: 32px; height: 1px; background: var(--aw-hair); margin: 0 8px; }
+.aw-progress li.on { color: var(--text, #1b1d22); }
+.aw-progress li.done { color: var(--text-2, #4a4f5a); }
+.aw-dot {
+  display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  border: 1px solid var(--aw-hair); font-size: 11px; font-weight: 600;
+}
+.aw-progress li.on .aw-dot { background: var(--accent, #0053ce); border-color: var(--accent, #0053ce); color: #fff; }
+.aw-progress li.done .aw-dot { background: var(--aw-ok); border-color: var(--aw-ok); color: #fff; }
+
+.aw-hero { display: flex; align-items: center; gap: 12px; }
+.aw-intro { margin: 0; color: var(--text-2, #4a4f5a); }
+.aw-field { display: flex; flex-direction: column; gap: 6px; }
+.aw-field > span, .aw-field-label { font-size: 12px; color: var(--faint, #858c97); }
+.aw-field input {
+  height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 8px;
+  border: 1px solid var(--aw-hair); background: var(--field, #fff); color: inherit; font: inherit;
+}
+.aw-field input:focus { border-color: var(--accent, #0053ce); }
+
+.aw-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.aw-actions.center { justify-content: center; }
+.aw-btn {
+  height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--aw-hair);
+  background: var(--aw-fill); color: inherit; font: inherit; font-size: 13px; cursor: pointer;
+  transition: background 120ms ease-out, opacity 120ms ease-out;
+}
+.aw-btn:hover:not(:disabled) { background: var(--aw-hover); }
+.aw-btn:active:not(:disabled) { filter: brightness(0.96); }
+.aw-btn:disabled { opacity: 0.45; cursor: default; }
+.aw-btn.primary { background: var(--accent, #0053ce); border-color: transparent; color: #fff; }
+.aw-btn.primary:hover:not(:disabled) { background: var(--accent-strong, #1a66e0); }
+.aw-btn.small { height: 28px; padding: 0 10px; }
+.aw-btn.wide { min-width: 140px; }
+.aw-link { border: 0; background: transparent; color: var(--accent, #0053ce); font: inherit; font-size: 13px; padding: 0; cursor: pointer; }
+.aw-link:hover { text-decoration: underline; }
+
+.aw-note { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border-radius: 10px; background: var(--aw-fill); }
+.aw-note-title { font-size: 14px; font-weight: 500; margin-bottom: 2px; }
+
+.aw-clip {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px;
+  background: var(--accent-soft, rgba(0, 83, 206, 0.12)); font-size: 12px;
+}
+
+.aw-code { display: flex; gap: 10px; justify-content: space-between; }
+.aw-code-group { display: flex; gap: 3px; }
+.aw-code-cell {
+  width: 19px; height: 36px; padding: 0; box-sizing: border-box; border-radius: 6px; text-align: center;
+  border: 1px solid var(--aw-hair); background: var(--field, #fff); color: inherit;
+  font: 600 15px/1 ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: lowercase;
+}
+.aw-code-cell:focus { border-color: var(--accent, #0053ce); }
+.aw-code-cell:disabled { opacity: 0.5; }
+
+.aw-checklist-title { font-size: 12px; color: var(--faint, #858c97); }
+.aw-checklist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.aw-check { display: flex; align-items: center; gap: 10px; min-height: 32px; color: var(--text-2, #4a4f5a); }
+.aw-check.idle { color: var(--faint, #858c97); }
+.aw-check.ok { color: var(--text, #1b1d22); }
+.aw-check.failed { color: var(--aw-bad); }
+.aw-check-ico {
+  width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0; display: inline-grid; place-items: center;
+}
+.aw-check.ok .aw-check-ico { background: var(--aw-ok); color: #fff; }
+.aw-check.failed .aw-check-ico { background: var(--aw-bad); color: #fff; }
+.aw-check-ico .aw-idle { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--aw-hair); }
+.aw-check-text { display: flex; flex-direction: column; min-width: 0; }
+.aw-check-msg { font-size: 12px; color: var(--aw-bad); }
+.aw-error {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 8px;
+  background: rgba(229, 72, 77, 0.08); color: var(--text, #1b1d22); font-size: 13px;
+}
+
+.aw-spin {
+  display: inline-block; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%;
+  border: 2px solid var(--aw-hair); border-top-color: var(--accent, #0053ce);
+  animation: aw-spin 800ms linear infinite;
+}
+@keyframes aw-spin { to { transform: rotate(360deg); } }
+
+.aw-done { align-items: center; text-align: center; padding: 8px 0 4px; }
+.aw-avatar {
+  width: 56px; height: 56px; border-radius: 50%; color: #fff; font-size: 22px; font-weight: 600;
+  display: grid; place-items: center;
+}
+.aw-done-title { font-size: 16px; font-weight: 600; }
+
+/* 浏览器里的模拟内嵌窗口 */
+.aw-mock-backdrop {
+  position: fixed; inset: 0; z-index: 1100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: rgba(20, 24, 32, 0.45);
+}
+.aw-mock-badge { color: #fff; font-size: 12px; background: rgba(0, 0, 0, 0.45); padding: 4px 10px; border-radius: 6px; }
+.aw-mock-win {
+  width: min(1000px, 92vw); height: min(720px, 80vh); display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 12px; background: #fff; color: #1b1d22; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.aw-mock-chrome { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; background: #f1f2f4; border-bottom: 1px solid rgba(0, 0, 0, 0.08); }
+.aw-mock-dots i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #d0d4da; margin-right: 6px; }
+.aw-mock-title { flex: 1; font-size: 12px; color: #4a4f5a; text-align: center; }
+.aw-mock-x { border: 0; background: transparent; font-size: 18px; cursor: pointer; color: #6b7280; }
+.aw-mock-guide {
+  display: flex; align-items: center; gap: 16px; height: 44px; padding: 0 16px; background: #1f2124; color: #fdfdfd; font-size: 13px;
+}
+.aw-mock-steps { display: flex; gap: 8px; white-space: nowrap; }
+.aw-mock-step { display: flex; align-items: center; gap: 6px; color: #858c97; }
+.aw-mock-step i { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid #4a4e53; font: 600 11px/1 sans-serif; font-style: normal; }
+.aw-mock-step.on { color: #fdfdfd; }
+.aw-mock-step.on i { background: #0053ce; border-color: #0053ce; color: #fff; }
+.aw-mock-step.done { color: #aeb8c5; }
+.aw-mock-step.done i { background: #16a34a; border-color: #16a34a; color: #fff; }
+.aw-mock-msg { flex: 1; color: #aeb8c5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-mock-page { flex: 1; display: grid; place-items: center; background: #f6f7f9; }
+.aw-mock-login, .aw-mock-settings { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.aw-mock-qr {
+  width: 168px; height: 168px; border-radius: 10px; border: 1px solid rgba(0, 0, 0, 0.08); background:
+    repeating-conic-gradient(#222 0 25%, #fff 0 50%) 0 0 / 14px 14px;
+}
+.aw-mock-settings { min-width: 360px; padding: 20px; border-radius: 10px; background: #fff; border: 1px solid rgba(0, 0, 0, 0.08); }
+.aw-mock-row { width: 100%; font-size: 14px; padding: 8px 0; border-bottom: 1px solid rgba(0, 0, 0, 0.06); }
+.aw-mock-code { font: 600 20px/1.2 ui-monospace, Menlo, monospace; letter-spacing: 2px; }

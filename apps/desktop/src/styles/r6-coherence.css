@@ -1,0 +1,191 @@
+/* R6 样式协调（需求文档第 7 / 9 / 15 / 17 节）
+   把跨组件重复的值收成变量与公共类，后续改色只动这里。
+   本文件最后引入（main.tsx 中放在 r5-sidebar-select.css 之后）。 */
+
+/* ---------- 统一变量 ---------- */
+:root {
+  /* 图标：尺寸只用 14 / 16 / 20，线宽统一 1.6（Icon 组件已按同一规则归一化） */
+  --r6-ic-sm: 14px;
+  --r6-ic-md: 16px;
+  --r6-ic-lg: 20px;
+  --r6-ic-stroke: 1.6;
+  /* 数字统一等宽，计数不随字形跳动 */
+  --r6-num: tabular-nums;
+}
+:root[data-theme="dark"] {
+  --r6-main: #fdfdfd;        /* 主文字（正文、主题） */
+  --r6-sender: #dde1e9;      /* 次主文字（发件人、阅读区标题） */
+  --r6-icon: #858c97;        /* 图标与次要色 */
+  --r6-link: #429fff;        /* 链接、收件人名 */
+  --r6-primary: #0053ce;     /* 主色：按钮、选中、开关、未读点 */
+  --r6-row-hover: #303237;   /* 列表行悬停 */
+  --r6-row-active: #1f3147;  /* 列表行选中 */
+  --unread-dot: #0053ce;
+}
+
+/* ---------- 计数数字等宽 ---------- */
+.list-pane .group-right,
+.list-pane .group-count,
+.list-pane .thread-count,
+.list-pane .r6-draft-count,
+.nav-count,
+.row-time,
+.group-count {
+  font-variant-numeric: var(--r6-num);
+}
+
+/* ---------- 列表标题 17px（第 9 节尺寸基线） ---------- */
+.list-pane .list-head .list-title {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+/* ---------- 草稿列表：会话数徽章放在右侧时间旁（与收件箱同一个 thread-count 样式） ---------- */
+.list-pane .row-time-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.list-pane .row-time-group .thread-count {
+  margin: 0;
+}
+
+/* ---------- 列表头部 ⋯ 菜单（第 17 节：保留「按日期归档…」） ---------- */
+.list-pane .r15-more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.list-pane .r15-more {
+  left: auto;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 180px;
+}
+.list-pane .r15-more-wrap .r15-ibtn.open {
+  background: var(--hover, #303237);
+}
+
+/* ---------- 悬停快捷图标：左右两侧统一 14px ---------- */
+.vlist .hover-btn svg,
+.vlist .row-left .hover-btn svg {
+  width: var(--r6-ic-sm);
+  height: var(--r6-ic-sm);
+}
+
+/* ---------- 深色：色表对齐（第 7 / 15 / 17 节） ---------- */
+:root[data-theme="dark"] .vlist .row:hover {
+  background: var(--r6-row-hover);
+}
+:root[data-theme="dark"] .vlist .row.active,
+:root[data-theme="dark"] .vlist .row.selected,
+:root[data-theme="dark"] .vlist .row.active.selected,
+:root[data-theme="dark"] .vlist .row.active:hover,
+:root[data-theme="dark"] .vlist .row.selected:hover {
+  background: var(--r6-row-active);
+}
+:root[data-theme="dark"] .vlist .r15-unread {
+  background: var(--r6-primary);
+}
+:root[data-theme="dark"] .vlist .row .row-from-text,
+:root[data-theme="dark"] .vlist .row.unread .row-from-text,
+:root[data-theme="dark"] .from-name {
+  color: var(--r6-sender);
+}
+:root[data-theme="dark"] .card-recip .recip-name {
+  color: var(--r6-link);
+}
+:root[data-theme="dark"] .reader-toolbar .tb-btn svg,
+:root[data-theme="dark"] .reader-toolbar .tb-btn .icon,
+:root[data-theme="dark"] .ghost-btn svg {
+  color: var(--r6-icon);
+}
+
+/* ---------- 深色：失败提示上的链接色（round2 §7 链接 #429fff，对比度 ≥ 4.5） ---------- */
+:root[data-theme="dark"] .aw-error .aw-link {
+  color: var(--r6-link);
+}
+
+/* ---------- 添加账号 · QQ 向导：邮箱合法后的只读行（高度与输入框一致，授权码区域不跳动） ---------- */
+.aw-field-ro .aw-ro-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--field-line, #3d4043);
+  background: var(--field, #f3f4f6);
+  color: var(--text);
+  font-size: 14px;
+}
+.aw-field-ro .aw-email-val {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 黑名单规则：界面字体，不用等宽 ---------- */
+.bl-pattern {
+  font-family: inherit;
+  font-size: inherit;
+  background: none;
+  padding: 0;
+}
+
+/* ---------- 时间选择（自定义日期时间，替代原生 datetime-local） ---------- */
+.dt-modal {
+  width: 300px;
+}
+.dt-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--faint, #858c97);
+}
+.dt-label .dt-input {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--field-line, #d6d9de);
+  background: var(--field, #f3f4f6);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+.dt-label .dt-input:focus {
+  border-color: var(--r6-primary);
+}
+.dt-label .dt-input[aria-invalid="true"] {
+  border-color: var(--danger, #e5484d);
+}
+.dt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 12px;
+}
+.dt-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  border: 1px solid var(--line, #e3e5e8);
+  background: transparent;
+  color: var(--text-2, #3c4350);
+  font: inherit;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.dt-chip:hover {
+  background: var(--hover, #f1f2f4);
+}
+.dt-chip.on {
+  border-color: var(--r6-primary);
+  color: var(--r6-primary);
+}

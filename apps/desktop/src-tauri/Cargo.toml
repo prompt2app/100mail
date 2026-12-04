@@ -1,0 +1,42 @@
+[package]
+name = "mail100-desktop"
+version = "0.1.0"
+description = "100mail (百邮): open-source, local-first email client for macOS (Tauri 2 shell)"
+authors = ["100mail"]
+license = "AGPL-3.0-only"
+keywords = ["email", "mail-client", "macos", "tauri", "imap"]
+categories = ["email", "gui"]
+repository.workspace = true
+homepage.workspace = true
+edition = "2021"
+
+[lib]
+name = "mail_100_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+mail-core = { path = "../../../crates/mail-core" }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-dialog = "2"
+keyring = { version = "3", features = ["apple-native"] }
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "rt-multi-thread", "macros"] }
+chrono = "0.4"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+uuid = { version = "1", features = ["v4"] }
+
+# macOS 系统通知：UNUserNotificationCenter（副标题、前台展示横幅）。只在 notify.rs 的 mac 模块里使用。
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSBundle", "NSError", "NSObject", "NSString"] }
+objc2-user-notifications = { version = "0.3", features = ["block2", "UNError", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }

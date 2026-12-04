@@ -1,0 +1,434 @@
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { createPortal } from "react-dom";
+import { useExclusivePopup } from "../popups";
+import type { Account, Folder, FolderRole, MailboxRef } from "../types";
+import { useT } from "../context";
+import { Icon, type IconName } from "./Icon";
+import { tipAttrs } from "./Tooltip";
+
+export function mailboxKey(m: MailboxRef): string {
+  switch (m.kind) {
+    case "role":
+      return `role:${m.role}:${m.accountId ?? "*"}`;
+    case "pinned":
+      return `pinned:${m.accountId ?? "*"}`;
+    case "folder":
+      return `folder:${m.folderId}`;
+    default:
+      return m.kind;
+  }
+}
+
+export function sameMailbox(a: MailboxRef, b: MailboxRef) {
+  return mailboxKey(a) === mailboxKey(b);
+}
+
+const STATE_KEY = "100mail.sidebar.v3";
+
+interface SidebarState {
+  /** 折叠状态（键：inbox / pinned / drafts / sent / archive / more）。「更多」默认收起 */
+  collapsed: Record<string, boolean>;
+}
+
+function loadState(): SidebarState {
+  try {
+    const v = JSON.parse(localStorage.getItem(STATE_KEY) ?? "null");
+    if (v && typeof v.collapsed === "object") return v;
+  } catch {
+    /* ignore */
+  }
+  return { collapsed: { more: true } };
+}
+
+interface Props {
+  accounts: Account[];
+  folders: Folder[];
+  mailbox: MailboxRef;
+  counts: { unread: number; snoozed: number; scheduled: number };
+  onSelect: (m: MailboxRef) => void;
+  onSettings: () => void;
+  onSync: () => void;
+  /** 右键「立即收取」：指定账号，不传 = 全部账号 */
+  onSyncAccount: (accountId?: string) => void;
+  onHide: () => void;
+  /** 收起状态：整块隐藏（display none），由 App 记住 */
+  hidden: boolean;
+  syncing: boolean;
+  dark: boolean;
+  onToggleTheme: () => void;
+}
+
+type CatKey = "inbox" | "pinned" | "drafts" | "sent" | "archive";
+
+export function Sidebar(props: Props) {
+  const { t } = useT();
+  const { accounts, folders, mailbox, counts, onSelect } = props;
+  const [state, setState] = useState<SidebarState>(loadState);
+  // 只有一个账号时，类别下不展开账号子项，也不显示折叠箭头
+  const multi = accounts.length > 1;
+  // 右键菜单：账号行 = 收取该账号；其它位置 = 收取全部账号
+  const [ctx, setCtx] = useState<{ x: number; y: number; accountId?: string } | null>(null);
+  const openCtx = (e: ReactMouseEvent, accountId?: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setCtx({ x: e.clientX, y: e.clientY, accountId });
+  };
+
+  // 第 33 节：刷新图标 1.6 秒一圈（原 0.9 秒太快）；同步结束时把当前这一圈转完再停，避免转半圈突然卡住
+  const SPIN_MS = 1600;
+  const [spinning, setSpinning] = useState(props.syncing);
+  const spinStart = useRef(0);
+  useEffect(() => {
+    if (props.syncing) {
+      if (!spinning) spinStart.current = Date.now();
+      setSpinning(true);
+      return;
+    }
+    if (!spinning) return;
+    const elapsed = Date.now() - spinStart.current;
+    const timer = window.setTimeout(() => setSpinning(false), SPIN_MS - (elapsed % SPIN_MS));
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.syncing]);
+
+  const isCollapsed = (key: string) => !!state.collapsed[key];
+  const toggle = (key: string) => {
+    setState((prev) => {
+      const next = { collapsed: { ...prev.collapsed, [key]: !prev.collapsed[key] } };
+      localStorage.setItem(STATE_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const foldersOf = (accountId: string) => folders.filter((f) => f.accountId === accountId);
+  const roleFolder = (accountId: string, role: FolderRole) => {
+    const list = foldersOf(accountId);
+    if (role === "archive") return list.find((f) => f.role === "archive") ?? list.find((f) => f.role === "all");
+    return list.find((f) => f.role === role);
+  };
+
+  const cats = useMemo<{ key: CatKey; label: string; icon: IconName; m: MailboxRef; child: (acc: Account) => MailboxRef | null }[]>(
+    () => [
+      {
+        key: "inbox",
+        label: t("unified"),
+        icon: "inbox",
+        m: { kind: "role", role: "inbox" },
+        child: (acc) => (roleFolder(acc.id, "inbox") ? { kind: "role", role: "inbox", accountId: acc.id } : null),
+      },
+      {
+        key: "pinned",
+        label: t("pinned"),
+        icon: "pin",
+        m: { kind: "pinned" },
+        child: (acc) => ({ kind: "pinned", accountId: acc.id }),
+      },
+      {
+        key: "drafts",
+        label: t("drafts"),
+        icon: "draft",
+        m: { kind: "role", role: "drafts" },
+        child: (acc) => (roleFolder(acc.id, "drafts") ? { kind: "role", role: "drafts", accountId: acc.id } : null),
+      },
+      {
+        key: "sent",
+        label: t("sent"),
+        icon: "send",
+        m: { kind: "role", role: "sent" },
+        child: (acc) => (roleFolder(acc.id, "sent") ? { kind: "role", role: "sent", accountId: acc.id } : null),
+      },
+      {
+        key: "archive",
+        label: t("archive"),
+        icon: "check",
+        m: { kind: "role", role: "archive" },
+        child: (acc) => (roleFolder(acc.id, "archive") ? { kind: "role", role: "archive", accountId: acc.id } : null),
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [folders, t],
+  );
+
+  const others = folders.filter((f) => f.role === "other");
+  const more = !isCollapsed("more");
+  // 稍后提醒 / 定时发送有内容时直接显示在「更多」上方，没有就收进「更多」里
+  const snoozedDirect = counts.snoozed > 0;
+  const scheduledDirect = counts.scheduled > 0;
+  const firstInitial = accounts[0] ? initialOf(accounts[0].displayName || accounts[0].email) : "";
+
+  const renderCat = (cat: (typeof cats)[number]) => {
+          // 「收件箱」类别只用来展开各账号的收件箱；只有一个账号时与「所有收件箱」重复，不显示
+          const isInbox = cat.key === "inbox";
+          if (isInbox && !multi) return null;
+          const collapsed = multi && isCollapsed(cat.key);
+          const headActive = !isInbox && sameMailbox(mailbox, cat.m);
+          return (
+            <section className={`cat-group${collapsed ? " collapsed" : ""}${isInbox ? " inbox-cat" : ""}`} key={cat.key}>
+              <div className={`nav-row cat-head${headActive ? " active" : ""}`}>
+                {multi ? (
+                  <button className="chev-btn" onClick={() => toggle(cat.key)} aria-expanded={!collapsed} aria-label={collapsed ? t("expand") : t("collapse")}>
+                    <Icon name={collapsed ? "chevronRight" : "chevronDown"} size={12} />
+                  </button>
+                ) : (
+                  <span className="chev-slot" aria-hidden="true" />
+                )}
+                <button
+                  className="cat-label"
+                  onClick={() => {
+                    // 点类别文字：收起状态先展开；已选中的类别再点一次则收起/展开（箭头也能单独切换）
+                    if (isInbox) {
+                      // 收件箱类别：只展开/收起账号列表，聚合视图在上面的「所有收件箱」
+                      toggle(cat.key);
+                      return;
+                    }
+                    if (multi && (headActive || collapsed)) toggle(cat.key);
+                    if (!headActive) onSelect(cat.m);
+                  }}
+                  aria-current={headActive ? "page" : undefined}
+                  aria-expanded={multi ? !collapsed : undefined}
+                >
+                  <Icon name={cat.icon} size={16} />
+                  <span className="nav-label">{cat.label}</span>
+                </button>
+              </div>
+              {multi &&
+                !collapsed &&
+                accounts.map((acc) => {
+                  const m = cat.child(acc);
+                  if (!m) return null;
+                  const n = cat.key === "inbox" ? (roleFolder(acc.id, "inbox")?.unread ?? 0) : 0;
+                  return (
+                    <NavRow
+                      key={`${cat.key}-${acc.id}`}
+                      child
+                      active={sameMailbox(mailbox, m)}
+                      dot={acc.color}
+                      initial={initialOf(acc.displayName || acc.email)}
+                      label={acc.email}
+                      {...tipAttrs(acc.email)}
+                      count={n || undefined}
+                      onClick={() => onSelect(m)}
+                      onContextMenu={(e) => openCtx(e, acc.id)}
+                    />
+                  );
+                })}
+            </section>
+          );
+  };
+
+  return (
+    <aside className="sidebar" aria-label="sidebar" hidden={props.hidden} onContextMenu={(e) => openCtx(e)}>
+      {ctx && (
+        <SideMenu
+          x={ctx.x}
+          y={ctx.y}
+          label={ctx.accountId ? t("fetchNowAccount") : t("fetchNowAll")}
+          onFetch={() => props.onSyncAccount(ctx.accountId)}
+          onSettings={props.onSettings}
+          onClose={() => setCtx(null)}
+        />
+      )}
+      <div className="sidebar-top drag-host">
+        <div className="drag-strip" data-tauri-drag-region aria-hidden="true" />
+        <span className="grow" />
+        <button className="icon-btn side-ico" onClick={props.onSync} {...tipAttrs(t("syncNow"))}>
+          <span className={spinning ? "sync-spin" : undefined} style={{ display: "inline-flex" }}>
+            <Icon name="sync" size={16} />
+          </span>
+        </button>
+        <button className="icon-btn side-ico" onClick={props.onHide} {...tipAttrs(t("hideSidebar"))}>
+          <Icon name="sidebar" size={16} />
+        </button>
+      </div>
+
+      <div className="sidebar-scroll">
+        {/* 第 22 节：最上面单独一项「所有收件箱」——所有账号的收件箱聚合在一起（参考图「主屏」的位置） */}
+        <div className="side-top-group">
+          <NavRow
+            active={sameMailbox(mailbox, { kind: "role", role: "inbox" })}
+            icon="inbox"
+            label={t("allInboxes")}
+            count={counts.unread || undefined}
+            onClick={() => onSelect({ kind: "role", role: "inbox" })}
+          />
+          {/* 第 34 节：「置顶」只保留一项（所有账号的置顶合在一起），放在所有收件箱下面，不再按邮箱分 */}
+          <NavRow
+            active={sameMailbox(mailbox, { kind: "pinned" })}
+            icon="pin"
+            label={t("pinned")}
+            onClick={() => onSelect({ kind: "pinned" })}
+          />
+        </div>
+        {cats.filter((c) => c.key !== "archive" && c.key !== "pinned").map((cat) => renderCat(cat))}
+
+        <div className="sidebar-sub">{t("customFolders")}</div>
+        {/* 第 23 节：「归档」放在「文件夹」下面（用户要求），仍可展开各账号 */}
+        {cats.filter((c) => c.key === "archive").map((cat) => renderCat(cat))}
+        {snoozedDirect && (
+          <NavRow active={mailbox.kind === "snoozed"} icon="clock" label={t("snoozed")} count={counts.snoozed} onClick={() => onSelect({ kind: "snoozed" })} />
+        )}
+        {scheduledDirect && (
+          <NavRow active={mailbox.kind === "scheduled"} icon="calendar" label={t("scheduled")} count={counts.scheduled} onClick={() => onSelect({ kind: "scheduled" })} />
+        )}
+        <button className="nav-row more-head" onClick={() => toggle("more")} aria-expanded={more}>
+          <Icon name="more" size={16} />
+          <span className="nav-label">{t("moreFolders")}</span>
+        </button>
+        {more && (
+          <>
+            {!snoozedDirect && (
+              <NavRow sub active={mailbox.kind === "snoozed"} icon="clock" label={t("snoozed")} onClick={() => onSelect({ kind: "snoozed" })} />
+            )}
+            <NavRow sub active={mailbox.kind === "flagged"} icon="star" label={t("flagged")} onClick={() => onSelect({ kind: "flagged" })} />
+            {!scheduledDirect && (
+              <NavRow sub active={mailbox.kind === "scheduled"} icon="calendar" label={t("scheduled")} onClick={() => onSelect({ kind: "scheduled" })} />
+            )}
+            <NavRow sub active={sameMailbox(mailbox, { kind: "role", role: "trash" })} icon="trash" label={t("trash")} onClick={() => onSelect({ kind: "role", role: "trash" })} />
+            <NavRow sub active={sameMailbox(mailbox, { kind: "role", role: "junk" })} icon="junk" label={t("junk")} onClick={() => onSelect({ kind: "role", role: "junk" })} />
+            {/* 第 43 节第 4 条：多账号时自定义文件夹按账号分组（可折叠小标题 = 账号圆点 + 邮箱）；单账号不显示标题，平铺 */}
+            {multi
+              ? accounts.map((acc) => {
+                  const list = others.filter((f) => f.accountId === acc.id);
+                  if (list.length === 0) return null;
+                  const groupKey = `more:${acc.id}`;
+                  const closed = isCollapsed(groupKey);
+                  return (
+                    <div className="more-acc-group" key={acc.id}>
+                      <button
+                        className="nav-row sub child acc-group-head"
+                        onClick={() => toggle(groupKey)}
+                        aria-expanded={!closed}
+                        {...tipAttrs(acc.email)}
+                      >
+                        <span className="account-dot" style={{ background: acc.color }}>
+                          {initialOf(acc.displayName || acc.email)}
+                        </span>
+                        <span className="nav-label">{acc.email}</span>
+                        <Icon name={closed ? "chevronRight" : "chevronDown"} size={12} className="acc-group-chev" />
+                      </button>
+                      {!closed &&
+                        list.map((f) => (
+                          <NavRow
+                            key={f.id}
+                            sub
+                            child
+                            inGroup
+                            active={sameMailbox(mailbox, { kind: "folder", folderId: f.id })}
+                            icon="folder"
+                            label={f.name}
+                            count={f.unread || undefined}
+                            onClick={() => onSelect({ kind: "folder", folderId: f.id })}
+                          />
+                        ))}
+                    </div>
+                  );
+                })
+              : others.map((f) => {
+                  const acc = accounts.find((a) => a.id === f.accountId);
+                  return (
+                    <NavRow
+                      key={f.id}
+                      sub
+                      child
+                      active={sameMailbox(mailbox, { kind: "folder", folderId: f.id })}
+                      dot={acc?.color ?? "#858c97"}
+                      initial={initialOf(acc?.displayName || acc?.email || f.name)}
+                      label={f.name}
+                      {...tipAttrs(acc?.email ?? f.name)}
+                      count={f.unread || undefined}
+                      onClick={() => onSelect({ kind: "folder", folderId: f.id })}
+                    />
+                  );
+                })}
+          </>
+        )}
+      </div>
+
+      <div className="sidebar-foot">
+        <button className="foot-account" onClick={props.onSettings} {...tipAttrs(t("settings"), ",")}>
+          {accounts[0] ? (
+            <span className="avatar foot-avatar" style={{ background: accounts[0].color }}>
+              {firstInitial}
+            </span>
+          ) : (
+            <Icon name="settings" size={16} />
+          )}
+          <span className="foot-label">{t("settings")}</span>
+        </button>
+        <button className="icon-btn side-ico" onClick={props.onToggleTheme} {...tipAttrs(props.dark ? t("themeLight") : t("themeDark"), "⌘⇧L")} aria-label={t("toggleTheme")}>
+          <Icon name={props.dark ? "sun" : "moon"} size={16} />
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+export function initialOf(name: string): string {
+  const ch = name.trim().charAt(0);
+  return ch ? ch.toUpperCase() : "?";
+}
+
+function NavRow(props: {
+  active: boolean;
+  icon?: IconName;
+  dot?: string;
+  initial?: string;
+  label: string;
+  title?: string;
+  count?: number;
+  child?: boolean;
+  sub?: boolean;
+  /** 第 43 节：「更多」里按账号分组后的文件夹行（样式在 r11-fixes.css） */
+  inGroup?: boolean;
+  onClick: () => void;
+  onContextMenu?: (e: ReactMouseEvent) => void;
+}) {
+  const cls = ["nav-row", props.active && "active", props.child && "child", props.sub && "sub", props.inGroup && "in-group"].filter(Boolean).join(" ");
+  return (
+    <button className={cls} onClick={props.onClick} onContextMenu={props.onContextMenu} aria-current={props.active ? "page" : undefined} {...(props.title ? tipAttrs(props.title) : {})}>
+      {props.dot ? (
+        <span className="account-dot" style={{ background: props.dot }}>
+          {props.initial}
+        </span>
+      ) : props.icon ? (
+        <Icon name={props.icon} size={16} />
+      ) : null}
+      <span className="nav-label">{props.label}</span>
+      {props.count ? <span className="nav-count">{props.count}</span> : null}
+    </button>
+  );
+}
+
+function SideMenu(props: { x: number; y: number; label: string; onFetch: () => void; onSettings: () => void; onClose: () => void }) {
+  const { t } = useT();
+  const { onClose } = props;
+  useExclusivePopup(true, onClose);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onOutside = () => onClose();
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("click", onOutside);
+    window.addEventListener("contextmenu", onOutside, true);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("click", onOutside);
+      window.removeEventListener("contextmenu", onOutside, true);
+    };
+  }, [onClose]);
+  const run = (fn: () => void) => {
+    onClose();
+    fn();
+  };
+  return createPortal(
+    <div className="popover ctx-menu side-ctx" style={{ left: props.x, top: props.y }} role="menu" onClick={(e) => e.stopPropagation()}>
+      <button role="menuitem" className="r2-ctx-item" onClick={() => run(props.onFetch)}>
+        <Icon name="sync" size={14} /> {props.label}
+      </button>
+      <div className="r2-ctx-sep" />
+      <button role="menuitem" className="r2-ctx-item" onClick={() => run(props.onSettings)}>
+        <Icon name="settings" size={14} /> {t("accountSettingsMenu")}
+      </button>
+    </div>,
+    document.body,
+  );
+}

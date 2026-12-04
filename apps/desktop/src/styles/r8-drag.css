@@ -1,0 +1,39 @@
+/* 第八轮：窗口拖动 / 工具栏上方留白（§41 (5)）
+   三块顶部条（侧栏顶部、列表头部、阅读区工具栏）统一：总高 72px（原 64px），整行下移 8px。
+   做法：上方多出的 8px 作为 padding-top 留空，内容区仍保持原来的 64px 垂直居中；底边同高，三块分隔线仍对齐。
+   留白区域由 .drag-host > .drag-strip（铺满整个 header）接收鼠标，所以这 8px 也能拖动窗口。
+   交通灯按钮在窗口左上角，不随这里的 padding 移动；侧栏、列表、阅读区里的内容都不放到最上面 8px 内。 */
+
+/* 侧栏顶部：刷新 / 收起按钮随整行下移 */
+.sidebar-top.drag-host {
+  height: 72px;
+  min-height: 72px;
+  box-sizing: border-box;
+  padding-top: 8px;
+  align-items: center;
+}
+
+/* 阅读区工具栏（含未选邮件时的空拖动条） */
+.reader-toolbar.r2-tb.drag-host {
+  height: 72px;
+  min-height: 72px;
+  box-sizing: border-box;
+  padding-top: 8px;
+  padding-bottom: 0;
+}
+
+/* 列表头部（收件箱标题 + 只看未读 + 搜索/写信/⋯） */
+.list-pane .list-head.r2-head.r15-head.drag-host {
+  height: 72px;
+  min-height: 0;
+  box-sizing: border-box;
+  padding-top: 8px;
+  padding-bottom: 0;
+}
+/* 多选时批量条会换行，头部高度放开；顶部留白也跟着多 8px，保持与平时一致 */
+.list-pane .list-head.r2-head.r15-head.drag-host.selecting {
+  height: auto;
+  min-height: 72px;
+  padding-top: 16px;
+  padding-bottom: 8px;
+}

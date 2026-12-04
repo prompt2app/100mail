@@ -1,0 +1,55 @@
+{
+  "name": "@100mail/desktop",
+  "description": "百邮 100mail：开源、本地优先的 macOS 邮件客户端（Tauri 2 + Rust + React）",
+  "keywords": [
+    "email",
+    "mail-client",
+    "macos",
+    "imap",
+    "smtp",
+    "tauri",
+    "rust",
+    "react",
+    "qq-mail",
+    "163-mail",
+    "gmail",
+    "unified-inbox",
+    "local-first",
+    "ai-agent",
+    "邮件客户端",
+    "邮箱"
+  ],
+  "homepage": "https://prompt2app.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/prompt2app/100mail.git",
+    "directory": "apps/desktop"
+  },
+  "private": true,
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.12.0",
+    "@tauri-apps/plugin-dialog": "^2.8.0",
+    "@tauri-apps/plugin-notification": "^2.3.0",
+    "@tauri-apps/plugin-opener": "^2.7.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "@vitejs/plugin-react": "^6.0.2",
+    "typescript": "~6.0.3",
+    "vite": "^8.0.16"
+  }
+}

@@ -1,0 +1,152 @@
+/* 第十一轮界面修正（round2 第 43 节，用户截图 docs/ref/r11-*.png，深色主题）
+   本文件在 main.tsx 最后一个样式 import 之后引入，只覆盖下面四项，不动其它文件。
+   尺寸统一用 calc(Npx * var(--ui-scale))，跟「界面大小」一起缩放。
+   Icon 组件会写内联 width/height，所以要改图标尺寸必须用 !important。 */
+
+/* ---------------------------------------------------------------
+   1. 列表行左右留白对称（已发送 / 收件箱 / 草稿都适用）
+   原来：文字起点 86px、头像 42px，右边时间只留 14px，视觉上左空右满。
+   现在：头像左缘 14px，时间 / 附件图标右缘 14px（都 ≥ 12px 离滚动条），文字起点 56px。
+   悬停 / 选中时头像让位给左侧的 ✓ ○ 🗑 按钮和勾选框（同一个位置）。
+   --------------------------------------------------------------- */
+.list-pane .vlist .row {
+  padding-left: calc(56px * var(--ui-scale));
+  padding-right: calc(14px * var(--ui-scale));
+}
+.list-pane .vlist .row-avatar {
+  left: calc(14px * var(--ui-scale));
+}
+/* 未读蓝点贴在头像左侧 */
+.list-pane .vlist .r15-unread {
+  left: calc(3px * var(--ui-scale));
+}
+/* 悬停的竖排按钮、选中的勾选框对齐到头像原来的位置 */
+.list-pane .vlist .row-left {
+  left: calc(14px * var(--ui-scale));
+}
+.list-pane .vlist .row-check {
+  left: calc(14px * var(--ui-scale));
+}
+.list-pane .vlist .row:hover .row-avatar,
+.list-pane .vlist .row.selected .row-avatar {
+  opacity: 0;
+}
+/* 右下角附件 / 星标 / 图钉和右上时间右缘对齐；摘要行右侧留出图标的位置，不让文字压在图标下面 */
+.list-pane .vlist .row-meta {
+  right: calc(14px * var(--ui-scale));
+}
+.list-pane .vlist .row-snippet {
+  padding-right: calc(18px * var(--ui-scale));
+}
+
+/* ---------------------------------------------------------------
+   2. 侧栏展开后的账号子项：比类别行小一号
+   类别行仍是 34px / 15px；子项 28px / 13.5px，账号圆点 16px。
+   --------------------------------------------------------------- */
+.sidebar .nav-row.child {
+  height: calc(28px * var(--ui-scale));
+  font-size: calc(13.5px * var(--ui-scale));
+}
+.sidebar .nav-row.child .account-dot {
+  width: calc(16px * var(--ui-scale));
+  height: calc(16px * var(--ui-scale));
+  font-size: calc(9px * var(--ui-scale));
+}
+.sidebar .nav-row.child .nav-count {
+  font-size: calc(12.5px * var(--ui-scale));
+}
+
+/* ---------------------------------------------------------------
+   3. 置顶图钉：橙色实心（深浅色都用 #f5a524）
+   涉及三处：列表行时间下方的图钉、列表行悬停的置顶按钮（已置顶时）、阅读区工具栏「置顶」（已置顶时）。
+   Icon 的 svg 带 fill="none" 属性，CSS 的 fill 会覆盖它，所以这里直接写 fill。
+   --------------------------------------------------------------- */
+.list-pane .vlist .row-meta .meta-ico.pin-on {
+  color: #f5a524;
+  fill: #f5a524;
+}
+.list-pane .vlist .row-hover .hover-btn.on,
+.list-pane .vlist .row .row-hover .hover-btn.on {
+  color: #f5a524;
+}
+.list-pane .vlist .row-hover .hover-btn.on svg,
+.list-pane .vlist .row .row-hover .hover-btn.on svg {
+  color: #f5a524;
+  fill: #f5a524;
+}
+/* 阅读区工具栏：只有「置顶」会带 .on（Reader.tsx 里 TbBtn 只有置顶用 active），所以直接按 .tb-btn.on 写 */
+:root[data-theme] .r2-tb .tb-icons .tb-btn.on,
+:root[data-theme] .tb-btn.on {
+  color: #f5a524;
+  background: transparent;
+}
+/* 这里必须 !important：r7/round2 里有一条 `.r2-tb .tb-icons .tb-btn.on svg { color: var(--text) !important }`，
+   不加的话图钉描边会变成白色，实心也就不是橙色 */
+:root[data-theme] .r2-tb .tb-icons .tb-btn.on svg,
+:root[data-theme] .tb-btn.on svg {
+  color: #f5a524 !important;
+  fill: #f5a524 !important;
+}
+
+/* ---------------------------------------------------------------
+   4. 「更多」里自定义文件夹按账号分组（只在多账号时出现，见 Sidebar.tsx）
+   分组标题：账号圆点 + 邮箱地址，可折叠，右侧小箭头；下面是该账号的文件夹（文件夹图标，不再重复画圆点）。
+   --------------------------------------------------------------- */
+.sidebar .more-acc-group + .more-acc-group {
+  margin-top: calc(6px * var(--ui-scale));
+}
+.sidebar .acc-group-head {
+  color: var(--faint);
+}
+.sidebar .acc-group-head .acc-group-chev {
+  width: calc(12px * var(--ui-scale)) !important;
+  height: calc(12px * var(--ui-scale)) !important;
+  margin-left: auto;
+  margin-right: calc(6px * var(--ui-scale));
+  color: var(--faint);
+}
+/* 分组里的文件夹行：图标 14px，和账号标题的圆点对齐在同一列（x=34） */
+.sidebar .nav-row.in-group > svg {
+  width: calc(14px * var(--ui-scale)) !important;
+  height: calc(14px * var(--ui-scale)) !important;
+}
+
+/* 已拦截记录：发件人不加粗，按钮只写「还原」 */
+.bl-log-row .bl-from { font-weight: 400; color: var(--text, inherit); }
+
+/* 第 44 节：标为垃圾邮件的小确认框 */
+.spam-confirm-mask { position: fixed; inset: 0; z-index: 900; }
+.spam-confirm {
+  position: fixed; z-index: 901; min-width: 220px; padding: 12px 12px 10px;
+  background: var(--pane); color: var(--text);
+  border: 1px solid var(--line-strong); border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0,0,0,.16);
+}
+.spam-confirm-q { font-size: 13px; margin-bottom: 10px; white-space: nowrap; }
+.spam-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* 「更多」展开后的稍后提醒 / 已加星标 / 定时发送 / 废纸篓 / 垃圾邮件：和账号子项一样小一号 */
+.sidebar .nav-row.sub:not(.child) {
+  height: calc(28px * var(--ui-scale));
+  font-size: calc(13.5px * var(--ui-scale));
+}
+.sidebar .nav-row.sub:not(.child) > svg {
+  width: calc(15px * var(--ui-scale)) !important;
+  height: calc(15px * var(--ui-scale)) !important;
+}
+
+/* 悬停时右侧图标（置顶图钉、附件、星标）留在原位不消失，不再换成悬停按钮 */
+.list-pane .vlist .row:hover .row-meta,
+.vlist .row:hover .row-meta { opacity: 1; visibility: visible; }
+.list-pane .vlist .row-meta .meta-pin-btn {
+  display: inline-flex; padding: 0; margin: 0; border: 0; background: none; cursor: pointer; line-height: 0;
+}
+
+/* 取消置顶按钮大一点：图钉 17px，点击区 26×26（用负外边距，不把行撑高、图标位置不变） */
+.list-pane .vlist .row-meta .meta-pin-btn {
+  width: 26px; height: 26px; margin: -4px -4px; align-items: center; justify-content: center; border-radius: 6px;
+}
+.list-pane .vlist .row-meta .meta-pin-btn:hover { background: rgba(245, 165, 36, 0.16); }
+.list-pane .vlist .row-meta .meta-pin-btn .meta-ico.pin-on {
+  width: 17px !important; height: 17px !important;
+}

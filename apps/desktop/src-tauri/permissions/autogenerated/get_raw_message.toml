@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-raw-message"
+description = "Enables the get_raw_message command without any pre-configured scope."
+commands.allow = ["get_raw_message"]
+
+[[permission]]
+identifier = "deny-get-raw-message"
+description = "Denies the get_raw_message command without any pre-configured scope."
+commands.deny = ["get_raw_message"]

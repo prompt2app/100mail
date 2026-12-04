@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "auth-remote",
+  "description": "授权码向导内嵌登录窗口：只允许 QQ / 163 / 126 邮箱官方精确主机调用 submit_auth_code 这一个命令。不含任何核心或插件权限。",
+  "windows": ["auth-window"],
+  "remote": {
+    "urls": [
+      "https://mail.qq.com/*",
+      "https://wx.mail.qq.com/*",
+      "https://mail.163.com/*",
+      "https://mail.126.com/*"
+    ]
+  },
+  "permissions": ["allow-submit-auth-code"]
+}

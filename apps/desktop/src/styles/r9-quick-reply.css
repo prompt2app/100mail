@@ -1,0 +1,448 @@
+/* 百邮 第 42 节「快速回复改为 两种视图」
+   - 小窗（右下角）与占满阅读区视图：白卡片 / 深色用 --pane，描边 --line，圆角 14px，阴影 --shadow-modal
+   - 草稿卡片、回复按钮行：与阅读区邮件卡片同一风格，主色用 --accent，不用紫色
+   由 main.tsx 最后引入。 */
+
+/* ---------- 小窗（阅读区右下角） ---------- */
+.qr-dock {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: 55%;
+  height: 60%;
+  min-width: 340px;
+  min-height: 300px;
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--pane);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+  animation: qr-rise 0.18s var(--ease, ease-out);
+}
+
+@keyframes qr-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.qr-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 10px 10px 8px 16px;
+  min-height: 44px;
+}
+
+.qr-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.qr-head-btns,
+.qr-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.qr-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  transition: background var(--dur-fast, 120ms), color var(--dur-fast, 120ms);
+}
+
+.qr-icon-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.qr-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--line);
+}
+
+/* 收件人行 */
+.qr-to {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 0 16px;
+  min-height: 34px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.qr-label {
+  flex: none;
+  color: var(--faint);
+}
+
+.qr-to-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--fs-sm);
+  padding: 8px 0;
+}
+
+.qr-to-input::placeholder {
+  color: var(--faint);
+}
+
+/* 正文 */
+.qr-body,
+.qr-full-body {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-base);
+  line-height: 1.6;
+  padding: 12px 16px;
+}
+
+.qr-body::placeholder,
+.qr-full-body::placeholder {
+  color: var(--faint);
+}
+
+/* 附件 chip 行（复用 att-chip 的样式，这里只补位置） */
+.qr-atts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+  padding: 0 16px 6px;
+}
+
+.qr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qr-chip-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 2px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.qr-chip-x:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* 底部工具条：附件 ｜ 发件账号 ｜ 发送 */
+.qr-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.qr-account {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 220px;
+  color: var(--faint);
+}
+
+.qr-account select {
+  appearance: none;
+  -webkit-appearance: none;
+  max-width: 200px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--faint);
+  font-size: var(--fs-sm);
+  padding: 0 20px 0 8px;
+  cursor: pointer;
+  outline: none;
+}
+
+.qr-account select:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.qr-account > svg {
+  position: absolute;
+  right: 6px;
+  pointer-events: none;
+}
+
+.qr-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  cursor: pointer;
+  transition: opacity var(--dur-fast, 120ms);
+}
+
+.qr-send:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+.qr-send:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* ---------- 占满阅读区视图 ---------- */
+.qr-full {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: var(--pane);
+  animation: qr-rise 0.16s var(--ease, ease-out);
+}
+
+.qr-full-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 10px 14px;
+  min-height: 46px;
+  border-bottom: 1px solid var(--line);
+}
+
+.qr-full-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 28px;
+  overflow: auto;
+}
+
+.qr-full-title {
+  flex: none;
+  margin: 18px 0 8px;
+  font-size: calc(var(--fs-base) * 1.6);
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.qr-full-main .qr-to {
+  padding: 0;
+  border-bottom: 0;
+  min-height: 28px;
+}
+
+.qr-full-main .qr-full-body {
+  padding: 14px 0 24px;
+  min-height: 240px;
+}
+
+.qr-full .qr-atts {
+  padding-top: 6px;
+}
+
+.qr-full .qr-foot {
+  padding: 10px 28px;
+}
+
+/* ---------- 阅读区：最新邮件下方的回复按钮行 ---------- */
+.card-replybar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* 通用小圆角胶囊按钮（回复按钮行、草稿卡片） */
+.qr-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--field-line);
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-fast, 120ms), border-color var(--dur-fast, 120ms);
+}
+
+.qr-pill:hover {
+  background: var(--hover);
+}
+
+.qr-pill.primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.qr-pill.primary:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* ---------- 草稿卡片（会话里的草稿） ---------- */
+.draft-card {
+  padding: 12px 14px;
+}
+
+.draft-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.draft-head .avatar {
+  flex: none;
+}
+
+.draft-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--field-line);
+  background: var(--field);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.draft-to {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-sm);
+  color: var(--faint);
+}
+
+.draft-to-name {
+  color: var(--accent);
+}
+
+.draft-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.draft-preview {
+  margin-top: 8px;
+  padding-left: 40px;
+  color: var(--text);
+  font-size: var(--fs-base);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.draft-preview.empty {
+  color: var(--faint);
+}
+
+/* ---------- 浅色主题：描边与阴影按参考图（发丝描边、柔和阴影） ---------- */
+:root[data-theme="light"] .qr-dock,
+:root[data-theme="light"] .qr-full {
+  border-color: #e8e9ea;
+}
+
+:root[data-theme="light"] .qr-dock {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.03), 0 12px 32px rgba(20, 30, 50, 0.16), 0 2px 8px rgba(20, 30, 50, 0.07);
+}
+
+:root[data-theme="light"] .qr-pill {
+  border-color: #e3e6ea;
+  background: #ffffff;
+}
+
+:root[data-theme="light"] .qr-pill.primary {
+  border-color: var(--accent);
+}
+
+:root[data-theme="light"] .draft-badge {
+  border-color: #e3e6ea;
+  background: #ffffff;
+}
+
+/* 深色主题：阴影更深一点，按钮底色略亮于卡片 */
+:root[data-theme="dark"] .qr-dock {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 16px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-theme="dark"] .qr-pill {
+  background: #303237;
+  border-color: #3d4043;
+}
+
+:root[data-theme="dark"] .qr-pill:hover {
+  background: #383b41;
+}

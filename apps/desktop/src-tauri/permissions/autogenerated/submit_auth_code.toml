@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-submit-auth-code"
+description = "Enables the submit_auth_code command without any pre-configured scope."
+commands.allow = ["submit_auth_code"]
+
+[[permission]]
+identifier = "deny-submit-auth-code"
+description = "Denies the submit_auth_code command without any pre-configured scope."
+commands.deny = ["submit_auth_code"]

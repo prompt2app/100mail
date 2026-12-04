@@ -1,0 +1,2 @@
+/* 应用显示名（中文系统下 Finder / 程序坞 显示中文名） */
+"CFBundleDisplayName" = "百邮";

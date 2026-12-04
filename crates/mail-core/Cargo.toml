@@ -1,0 +1,36 @@
+[package]
+name = "mail-core"
+version = "0.1.0"
+description = "100mail (百邮) mail engine: IMAP/SMTP, MIME, SQLite storage and sync, no Tauri dependency"
+edition = "2021"
+license = "AGPL-3.0-only"
+keywords = ["email", "imap", "smtp", "mail-client", "sync"]
+categories = ["email", "network-programming"]
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "fs"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+rustls-pki-types = "1"
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots", "hostname", "pool", "tracing"] }
+mail-parser = { version = "1", features = ["full_encoding"] }
+ammonia = "4"
+rusqlite = { version = "0.43", features = ["bundled", "chrono"] }
+chrono = { version = "0.4", features = ["serde"] }
+encoding_rs = "0.8"
+futures = "0.3"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+tracing = "0.1"
+sha2 = "0.10"
+url = "2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+
+[dev-dependencies]
+tempfile = "3"

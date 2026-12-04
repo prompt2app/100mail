@@ -1,0 +1,251 @@
+/* 第 17 节：列表悬停按钮、选中/悬停底色、日期分组「归档」、草稿行。
+   本文件最后引入（main.tsx），覆盖前面各轮的同名规则。
+   尺寸沿用第 9 节标准档，颜色只用次要色 / 主色 / 白色。 */
+
+/* ---------- 左侧竖排 ✓ ○ 🗑：无底色、无阴影、无边框，14px 线性图标，在头像左侧留白里均匀分布 ---------- */
+.vlist .row-left {
+  left: calc(3px * var(--ui-scale));
+  top: 0;
+  bottom: 0;
+  height: 100%;
+  width: calc(22px * var(--ui-scale));
+  transform: none;
+  gap: 0;
+  justify-content: space-evenly;
+  align-items: center;
+}
+.vlist .row-left .hover-btn.tri,
+.vlist .hover-btn.tri {
+  flex: none;
+  width: calc(22px * var(--ui-scale));
+  height: calc(22px * var(--ui-scale));
+  min-height: calc(22px * var(--ui-scale));
+  max-height: calc(22px * var(--ui-scale));
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #858c97;
+  box-shadow: none;
+}
+.vlist .row-left .hover-btn.tri svg,
+.vlist .hover-btn.tri svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.vlist .row-left .hover-btn.tri:hover,
+.vlist .hover-btn.tri:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+}
+.vlist .tri-dot {
+  width: 8px;
+  height: 8px;
+  background: var(--accent);
+}
+.vlist .hover-btn.tri:hover .tri-dot {
+  background: var(--accent);
+}
+
+/* ---------- 右侧快捷操作：悬停时替换时间位置，行内 3 个图标，无底色无阴影 ---------- */
+.vlist .row:hover .row-time {
+  visibility: hidden;
+}
+.vlist .row:hover .row-hover {
+  display: flex;
+}
+.vlist .row-hover {
+  top: calc(7px * var(--ui-scale));
+  bottom: auto;
+  transform: none;
+  right: calc(14px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+  display: none;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.vlist .row-hover .hover-btn {
+  width: calc(18px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  box-shadow: none;
+}
+.vlist .row-hover .hover-btn:hover {
+  background: transparent;
+  color: var(--accent);
+  box-shadow: none;
+}
+.vlist .row-hover .hover-btn.on {
+  color: var(--accent);
+}
+.vlist .row-hover .hover-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ---------- 选中（淡蓝）与悬停（灰）区分 ---------- */
+:root[data-theme="light"] .vlist .row:hover {
+  background: #f1f2f4;
+}
+:root[data-theme="light"] .vlist .row.active,
+:root[data-theme="light"] .vlist .row.selected,
+:root[data-theme="light"] .vlist .row.active.selected {
+  background: #d9ebff;
+}
+:root[data-theme="light"] .vlist .row.active:hover,
+:root[data-theme="light"] .vlist .row.selected:hover {
+  background: #cfe3fb;
+}
+:root[data-theme="dark"] .vlist .row:hover {
+  background: #26292e;
+}
+:root[data-theme="dark"] .vlist .row.active,
+:root[data-theme="dark"] .vlist .row.selected,
+:root[data-theme="dark"] .vlist .row.active.selected {
+  background: #1f3147;
+}
+:root[data-theme="dark"] .vlist .row.active:hover,
+:root[data-theme="dark"] .vlist .row.selected:hover {
+  background: #26395a;
+}
+
+/* ---------- 日期分组标题：右侧常驻「✓ 归档」文字按钮（置顶组没有） ---------- */
+.vlist .group-label .group-right {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--ui-scale));
+  margin-left: auto;
+}
+.vlist .group-label .group-right > * {
+  grid-area: auto;
+}
+.vlist .group-label.r2-group:hover .group-count {
+  opacity: 1;
+}
+.vlist .group-label .group-archive,
+.vlist .group-label.r2-group:hover .group-archive,
+.vlist .group-label .group-archive:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: auto;
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.vlist .group-label .group-archive:hover {
+  color: var(--accent);
+  background: transparent;
+}
+.vlist .group-label .group-archive svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ---------- 草稿行：圆形描边铅笔头像；「草稿 至 收件人」 ---------- */
+.vlist .row-avatar.draft-avatar {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid #9da9b9;
+  background: transparent;
+  color: var(--text-2);
+  box-sizing: border-box;
+}
+:root[data-theme="dark"] .vlist .row-avatar.draft-avatar {
+  border-color: #5b6470;
+}
+.vlist .row-draft-tag {
+  color: var(--accent);
+  font-weight: 600;
+  background: none;
+  padding: 0;
+  border-radius: 0;
+}
+.vlist .row-draft-to {
+  color: #9da9b9;
+  font-weight: 400;
+}
+:root[data-theme="dark"] .vlist .row-draft-to {
+  color: #6b7585;
+}
+
+/* ---------- 全应用统一一种选中底色（淡蓝）：列表行、命令面板选中项、侧栏选中项 ---------- */
+:root { --sel-bg: #d9ebff; --sel-bg-hover: #cfe3fb; }
+:root[data-theme="dark"] { --sel-bg: #1f3147; --sel-bg-hover: #26395a; }
+/* 侧栏选中项不跟随列表选中蓝，保持第 18 节淡灰底（r5-sidebar-select.css） */
+.cp-item.on {
+  background: var(--sel-bg);
+  color: var(--text);
+}
+.cp-item.on kbd {
+  border-color: var(--line);
+  color: var(--text-2);
+}
+.cp-item.on .cp-ico {
+  color: var(--accent);
+}
+
+/* ---------- 同类控件统一（第 17 节维度 1）：黑名单「所有账号」下拉与同行输入框同高、同圆角、同描边，箭头用统一图标 ---------- */
+.bl-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.bl-add .bl-select-wrap select {
+  height: calc(34px * var(--ui-scale));
+  min-width: calc(130px * var(--ui-scale));
+  border-radius: 8px;
+  border: 1px solid var(--field-line);
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+  padding: 0 28px 0 10px;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  outline: none;
+}
+.bl-add .bl-select-wrap select:focus-visible {
+  border-color: var(--accent);
+}
+.bl-select-chev {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  color: var(--faint);
+  pointer-events: none;
+}
+
+/* 第 31 节（用户：「这个上下间距改改」）：三个按钮原来各 22px 高，共 66px，超出 62px 行高，
+   ✓ 贴上边、🗑 被下边截掉。改为每个 18px、整组垂直居中（共 54px，上下各留 4px），图标仍是 14px */
+.vlist .row-left {
+  justify-content: center;
+  gap: 0;
+}
+.vlist .row-left .hover-btn.tri,
+.vlist .hover-btn.tri {
+  width: calc(20px * var(--ui-scale));
+  height: 18px;
+  min-height: 18px;
+  max-height: 18px;
+  border-radius: 6px;
+}
+

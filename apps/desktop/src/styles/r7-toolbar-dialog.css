@@ -1,0 +1,330 @@
+/* 第七轮（round2 第 26 / 28 / 30 节）：阅读区工具栏、未选邮件时的顶部条、屏蔽发件人弹窗。
+   本文件在 main.tsx 最后引入，覆盖前面各轮的同名规则。 */
+
+/* ---------- §26 窗口拖动（验收修正）：拖动属性只挂在空白的 .drag-strip 上，不挂在 header 根节点或任何含按钮的容器上 ----------
+   用法：header 加 .drag-host，首个子元素放 <div class="drag-strip" data-tauri-drag-region />。
+   strip 铺满 header 且位于内容底层；非交互容器不接收鼠标（pointer-events:none），点击穿透到 strip；按钮/输入框/弹出菜单照常可点。 */
+.drag-host {
+  position: relative;
+  /* 高于同级的列表/正文，弹出的 ⋯ 菜单才不会被正文盖住（验收：阅读区 ⋯ 菜单被消息卡片遮住） */
+  z-index: 5;
+  isolation: isolate;
+}
+.drag-host > .drag-strip {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: auto;
+}
+.drag-host * {
+  pointer-events: none;
+}
+/* 所有可点元素都要接收鼠标（否则点击穿透到 strip 变成拖动）。
+   说明：带 data-tip 的纯提示文字（如账号邮箱）不是可点元素，保持穿透以便拖动。 */
+.drag-host button,
+.drag-host a,
+.drag-host input,
+.drag-host label,
+.drag-host select,
+.drag-host textarea,
+.drag-host summary,
+.drag-host [role="button"],
+.drag-host [role="option"],
+.drag-host [role="menuitem"],
+.drag-host [role="menuitemcheckbox"],
+.drag-host [role="menuitemradio"],
+.drag-host [role="tab"],
+.drag-host [role="checkbox"],
+.drag-host [role="switch"],
+.drag-host [role="radio"],
+.drag-host [role="combobox"],
+.drag-host [role="listbox"],
+.drag-host [role="link"],
+.drag-host [tabindex]:not([tabindex="-1"]),
+.drag-host .popover,
+.drag-host .popover *,
+.drag-host .rm-menu,
+.drag-host .rm-menu * {
+  pointer-events: auto;
+}
+
+/* ---------- §26 窗口拖动：未选邮件时阅读区顶部是一条空的拖动条 ---------- */
+.reader-empty {
+  position: relative;
+}
+.reader-empty > .reader-empty-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin: 0;
+}
+
+/* ---------- §28 阅读区工具栏：左侧白色胶囊（关闭 ｜ 归档）+ 右侧纯线性图标 ---------- */
+.r2-tb .tb-capsule {
+  flex: none;
+  padding: 2px;
+  border-radius: 999px;
+}
+.r2-tb .tb-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--line-strong);
+  flex: none;
+}
+.r2-tb .tb-icons {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: 14px;
+}
+.r2-tb .tb-icons .tb-btn {
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+}
+.r2-tb .tb-icons .tb-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+  box-shadow: none;
+}
+.r2-tb .tb-icons .tb-btn.on {
+  color: var(--accent-strong);
+}
+/* 「⋯」无边框、无灰底，颜色与其他图标一致（次要色，深色主题下也看得见） */
+.r2-tb .tb-icons .tb-btn.tb-more {
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+}
+.r2-tb .tb-icons .tb-btn.tb-more:hover {
+  background: var(--hover);
+}
+.r2-tb .tb-icons .tb-btn.tb-more.rm-trigger.on,
+.r2-tb .tb-icons .tb-btn.tb-more.rm-trigger:active {
+  background: #e7e8eb;
+}
+:root[data-theme="dark"] .r2-tb .tb-icons .tb-btn.tb-more.rm-trigger.on,
+:root[data-theme="dark"] .r2-tb .tb-icons .tb-btn.tb-more.rm-trigger:active {
+  background: #303237;
+}
+
+/* ---------- §30 屏蔽发件人弹窗 ---------- */
+.block-dialog {
+  width: min(420px, calc(100vw - 48px));
+  padding: 24px;
+  border-radius: 12px;
+}
+.block-dialog .block-head {
+  margin-bottom: 16px;
+}
+.block-dialog .block-icon {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* 选项：未选中 1px 浅灰描边；选中为极淡主色底 + 主色描边（约 1.5px） */
+.block-dialog .block-options {
+  gap: 8px;
+}
+.block-dialog .block-option {
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.block-dialog .block-option .opt-main {
+  color: var(--text);
+  font-weight: 500;
+}
+.block-dialog .block-option.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  box-shadow: inset 0 0 0 0.5px var(--accent);
+}
+/* 邮箱 / 域名用界面字体，次要色（不再用等宽字体） */
+.block-dialog .block-option code {
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.block-dialog .block-option input[type="radio"] {
+  accent-color: var(--accent);
+}
+.block-dialog .check-row input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+/* 按钮与「添加账号」弹窗一致：32px 高、8px 圆角 */
+.block-dialog .block-actions .btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 8px;
+}
+/* 主按钮：红色实心 #e5484d、白字；悬停略深；禁用态只降低不透明度 */
+.block-dialog .block-actions .btn.danger {
+  background: #e5484d;
+  border-color: #e5484d;
+  color: #ffffff;
+  box-shadow: none;
+  filter: none;
+}
+.block-dialog .block-actions .btn.danger:hover:not(:disabled) {
+  background: #cf3a3f;
+  border-color: #cf3a3f;
+  color: #ffffff;
+  filter: none;
+}
+.block-dialog .block-actions .btn.danger:active:not(:disabled) {
+  background: #b93236;
+  border-color: #b93236;
+  filter: none;
+}
+.block-dialog .block-actions .btn.danger:disabled {
+  opacity: 0.5;
+}
+
+/* ---------- §28 验收修正：纯图标按钮悬停 ----------
+   悬停时图标变主文字色（深色主题下图标颜色原由 r6 的 svg 规则固定为次要色，需单独覆盖）；
+   「⋯」在浅色下原为次要色，悬停也要变主文字色；当前激活态（.on）保持强调色，不被悬停覆盖。 */
+.r2-tb .tb-icons .tb-btn:not(.on):hover,
+.r2-tb .tb-icons .tb-btn.tb-more:hover {
+  color: var(--text);
+}
+:root[data-theme="dark"] .r2-tb .tb-icons .tb-btn:not(.on):hover svg,
+:root[data-theme="dark"] .r2-tb .tb-icons .tb-btn.tb-more:hover svg {
+  color: var(--text);
+}
+:root[data-theme="dark"] .r2-tb .tb-icons .tb-btn.on svg {
+  color: var(--accent-strong);
+}
+
+/* 用户裁决：阅读区工具栏纯图标 21px、线条略粗（§40 第二次：18px 看着太小）；左侧胶囊里的 ✕ ✓ 18px */
+.reader-toolbar .tb-icons .tb-btn svg,
+.r2-tb .tb-icons .tb-btn svg {
+  width: 21px !important;
+  height: 21px !important;
+  stroke-width: 1.7;
+}
+
+/* ===== 设置弹窗：更高、更紧凑（§40） ===== */
+.settings { width: min(820px, calc(100vw - 80px)); height: min(820px, calc(100vh - 56px)); }
+.settings-head { padding: 10px 14px; }
+.settings-tabs button { height: 28px; padding: 0 14px; font-size: var(--fs-sm); }
+.settings-body { padding: 16px 22px 22px; }
+.accounts-tab .section-head { margin-bottom: 10px; }
+.accounts-tab .section-head h3 { font-size: var(--fs-sm); font-weight: 600; }
+.account-card { margin-bottom: 8px; border-radius: 10px; }
+.account-card-row { padding: 9px 14px; gap: 10px; }
+.account-card-name { font-size: var(--fs-sm); line-height: 1.35; }
+.account-card-info .faint.small { font-size: var(--fs-xs, 12px); line-height: 1.4; }
+.account-card-row .link-btn { font-size: var(--fs-sm); }
+
+/* 已拦截列表：两行、小字号 */
+.bl-log-row { padding: calc(7px * var(--ui-scale)) 12px; gap: 10px; }
+.bl-log-row .bl-log-top { align-items: baseline; }
+.bl-log-row .bl-from { font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.bl-log-row .bl-meta { font-size: var(--fs-xs, 12px); white-space: nowrap; flex: none; }
+.bl-log-row .bl-subject { font-size: var(--fs-xs, 12px); margin-top: 1px; }
+.bl-log-row .btn.small { height: 24px; padding: 0 9px; font-size: var(--fs-xs, 12px); flex: none; }
+
+/* §40：列表头部搜索图标大一号（22px），列表标题小一号（15px） */
+.r15-head .r2-ibtn.r15-ibtn.r40-search svg { width: calc(22px * var(--ui-scale)); height: calc(22px * var(--ui-scale)); }
+.list-pane .list-head .list-title { font-size: 15px; }
+
+/* §40 快捷键自定义 */
+.shortcuts-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
+.shortcuts-head p { flex: 1; margin: 0 !important; }
+.shortcut-row { padding: 6px 12px; min-height: 36px; font-size: var(--fs-sm); }
+.shortcut-row .sc-label { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; }
+.sc-error { color: var(--danger); font-size: var(--fs-xs); }
+.sc-actions { display: inline-flex; align-items: center; gap: 10px; }
+.sc-keys { border: 1px solid transparent; background: transparent; border-radius: 7px; padding: 3px 5px; cursor: pointer; min-width: 44px; justify-content: flex-end; }
+.sc-keys:hover { border-color: var(--line-strong); background: var(--hover); }
+.shortcut-row.recording .sc-keys { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.sc-recording { color: var(--accent); font-size: var(--fs-xs); padding: 0 4px; }
+.sc-fixed-title { margin: 16px 0 8px; }
+.account-editor .form-actions { gap: 8px; }
+
+/* §40「只看未读」开关：按参考图——细浅灰轨道（12px）+ 大白圆钮（18px，深色对勾，细描边），关时不发暗 */
+.list-pane .list-head.r2-head.r15-head .r15-switch {
+  width: calc(32px * var(--ui-scale));
+  height: calc(12px * var(--ui-scale));
+  overflow: visible;
+  border: 0;
+  background: #e6e8eb;
+}
+:root[data-theme="dark"] .list-pane .list-head.r2-head.r15-head .r15-switch { background: #3a3d42; }
+.list-pane .list-head.r2-head.r15-head .r15-switch-knob {
+  top: calc(-3px * var(--ui-scale));
+  left: calc(-2px * var(--ui-scale));
+  width: calc(18px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+  color: #1f2328;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.06);
+}
+.list-pane .list-head.r2-head.r15-head .r15-switch-knob svg {
+  width: calc(10px * var(--ui-scale));
+  height: calc(10px * var(--ui-scale));
+}
+.list-pane .list-head.r2-head.r15-head .r15-switch.on {
+  background: color-mix(in srgb, var(--accent) 45%, #fff);
+}
+.list-pane .list-head.r2-head.r15-head .r15-switch.on .r15-switch-knob {
+  transform: translateX(calc(16px * var(--ui-scale)));
+  color: var(--accent);
+}
+/* 侧栏右键菜单 */
+.side-ctx { position: fixed; z-index: 1000; min-width: 200px; }
+.side-ctx .r2-ctx-item { display: flex; align-items: center; justify-content: flex-start; gap: 8px; white-space: nowrap; }
+.side-ctx .r2-ctx-item svg { flex: none; color: var(--text-2); }
+/* 胶囊里的 ✕ ✓ 18px */
+.r2-tb .tb-capsule .tb-btn svg { width: 18px !important; height: 18px !important; }
+
+/* §40：行悬停图标放大（用户：太小）——右上 ⏰📌⭐ 18px 图标 / 26px 点击区；左侧 ✓○🗑 16px */
+.vlist .row-hover {
+  top: calc(5px * var(--ui-scale));
+  height: calc(24px * var(--ui-scale));
+  gap: calc(4px * var(--ui-scale));
+  right: calc(10px * var(--ui-scale));
+}
+.vlist .row-hover .hover-btn {
+  width: calc(26px * var(--ui-scale));
+  height: calc(24px * var(--ui-scale));
+  border-radius: 6px;
+}
+.vlist .row-hover .hover-btn:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+/* Icon 组件写了内联尺寸，这里必须 !important */
+.vlist .row .row-hover .hover-btn svg {
+  width: calc(18px * var(--ui-scale)) !important;
+  height: calc(18px * var(--ui-scale)) !important;
+}
+.vlist .row .row-left .hover-btn.tri svg {
+  width: calc(16px * var(--ui-scale)) !important;
+  height: calc(16px * var(--ui-scale)) !important;
+}
+
+/* §40：「已开启」状态（如已置顶）不再用蓝色图标，改为：灰色圆角底 + 实心图标，颜色跟正文一致 */
+.r2-tb .tb-icons .tb-btn.on,
+:root[data-theme="dark"] .r2-tb .tb-icons .tb-btn.on {
+  background: var(--hover);
+  color: var(--text);
+  border-radius: 9px;
+}
+.r2-tb .tb-icons .tb-btn.on svg,
+:root[data-theme="dark"] .r2-tb .tb-icons .tb-btn.on svg {
+  color: var(--text) !important;
+  fill: currentColor;
+}
+.vlist .row .row-hover .hover-btn.on,
+:root[data-theme="dark"] .vlist .row .row-hover .hover-btn.on {
+  color: var(--text);
+}
+.vlist .row .row-hover .hover-btn.on svg {
+  fill: currentColor;
+}

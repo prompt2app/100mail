@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-count-by-date"
+description = "Enables the count_by_date command without any pre-configured scope."
+commands.allow = ["count_by_date"]
+
+[[permission]]
+identifier = "deny-count-by-date"
+description = "Denies the count_by_date command without any pre-configured scope."
+commands.deny = ["count_by_date"]

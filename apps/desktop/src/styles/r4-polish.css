@@ -1,0 +1,109 @@
+/* 百邮 · 第四轮验收修正（第 9 / 14 / 15 / 17 节）。由 main.tsx 最后引入，覆盖前面各层的同名规则。
+   尺寸基线（第 9 节）不改：列表标题 16、发件人/主题 14、摘要 13、时间 12、行距 62、正文 14。 */
+
+/* ---------- 浅色色表（第 15 节）：主文字 #000，未读圆点 #047eff ---------- */
+:root[data-theme="light"] .vlist .row-from,
+:root[data-theme="light"] .vlist .row-from-text,
+:root[data-theme="light"] .vlist .row.unread .row-from,
+:root[data-theme="light"] .vlist .row.unread .row-from-text,
+:root[data-theme="light"] .vlist .row-subject {
+  color: #000000;
+}
+:root[data-theme="light"] .vlist .r15-unread {
+  background: #047eff;
+}
+
+/* ---------- 分组标题：标题居左，计数（或悬停的「全部归档」按钮）同处右侧一格，右对齐 ---------- */
+.vlist .group-label.r2-group {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 calc(14px * var(--ui-scale)) calc(4px * var(--ui-scale));
+}
+.vlist .group-label .group-title {
+  flex: none;
+}
+.vlist .group-label .group-right {
+  margin-left: auto;
+  display: grid;
+  justify-items: end;
+  align-items: center;
+}
+.vlist .group-label .group-right > * {
+  grid-area: 1 / 1;
+}
+.vlist .group-label .group-count {
+  margin: 0;
+  font-size: var(--fs-cap);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  transition: opacity 0.12s var(--ease);
+}
+.vlist .group-label .group-archive {
+  opacity: 0;
+  pointer-events: none;
+  margin: 0;
+}
+.vlist .group-label.r2-group:hover .group-archive,
+.vlist .group-label .group-archive:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.vlist .group-label.r2-group:hover .group-count {
+  opacity: 0;
+}
+.vlist .group-label .group-archive-count {
+  margin-left: 4px;
+}
+
+/* ---------- 悬停：左侧 ✓ ○ 🗑 去掉白底/描边/阴影，只留图标；右上浮条限制在本行内 ---------- */
+.vlist .row-left .hover-btn {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: 6px;
+}
+.vlist .row-left .hover-btn:hover {
+  background: var(--hover);
+}
+.vlist .row-hover {
+  top: 50%;
+  right: calc(10px * var(--ui-scale));
+  transform: translateY(-50%);
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.vlist .row-hover .hover-btn {
+  width: calc(26px * var(--ui-scale));
+  height: calc(26px * var(--ui-scale));
+  background: var(--pane);
+  box-shadow: var(--shadow-sm);
+}
+.vlist .row-hover .hover-btn:hover {
+  background: var(--hover);
+}
+
+/* ---------- 账号向导：失败步骤的文字不用红色，只让图标保留红色 ---------- */
+.aw-check.failed {
+  color: var(--text, #1b1d22);
+}
+
+/* ---------- 顶部三块对齐成一条线（第 14 节）：侧栏顶部 / 列表头部 / 阅读区工具栏，高 64，内容中线 y=32 ---------- */
+.sidebar-top {
+  height: 64px;
+  box-sizing: border-box;
+  align-items: center;
+}
+.reader-toolbar.r2-tb {
+  height: 64px;
+  min-height: 64px;
+  padding: 0 14px;
+  box-sizing: border-box;
+  align-items: center;
+}
+.list-pane .list-head.r2-head.r15-head {
+  align-content: center;
+}

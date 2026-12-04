@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-block-senders"
+description = "Enables the block_senders command without any pre-configured scope."
+commands.allow = ["block_senders"]
+
+[[permission]]
+identifier = "deny-block-senders"
+description = "Denies the block_senders command without any pre-configured scope."
+commands.deny = ["block_senders"]
