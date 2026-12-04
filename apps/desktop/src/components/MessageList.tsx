@@ -136,6 +136,14 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
     return () => ro.disconnect();
   }, []);
 
+  // 列表内容变了（切换文件夹、邮件变少）时，浏览器会把滚动位置收回来但不一定触发 scroll 事件，
+  // 记下的 scrollTop 还停在旧位置，可见范围算到列表外面，就出现「一片空白、滚一下才有」。这里每次都对齐一次。
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && el.scrollTop !== scrollTop) setScrollTop(el.scrollTop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, total]);
+
   // 没有填满视口时也要继续加载下一页
   useEffect(() => {
     const el = scrollRef.current;
