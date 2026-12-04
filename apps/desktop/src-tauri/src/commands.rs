@@ -55,10 +55,9 @@ fn legacy_delete(service: &str, account_id: &str) {
 
 /// 从钥匙串读一次保险库。内容损坏时报错（不当作空表，否则下一次写入会覆盖全部密码和 token）。
 fn read_vault_strict() -> mail_core::Result<Vault> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, VAULT_USER).map_err(kc_err)?;
-    match entry.get_password() {
-        Ok(json) => parse_vault(&json),
-        Err(keyring::Error::NoEntry) => Ok(Default::default()),
+    match mail_core::vault_store::read(KEYRING_SERVICE, VAULT_USER) {
+        Ok(Some(json)) => parse_vault(&json),
+        Ok(None) => Ok(Default::default()),
         Err(e) => Err(mail_core::Error::msg(format!("读取钥匙串失败：{e}"))),
     }
 }
@@ -80,9 +79,7 @@ fn with_vault<R>(f: impl FnOnce(&mut Vault) -> (R, bool)) -> mail_core::Result<R
         // 写前重读：别处（命令行）写入的键保留，本次改动的键覆盖（合并规则见 mail_core::vault_merge）
         let fresh = merge_vault(read_vault_strict()?, &before, &working);
         let json = serde_json::to_string(&fresh).map_err(kc_err)?;
-        keyring::Entry::new(KEYRING_SERVICE, VAULT_USER)
-            .map_err(kc_err)?
-            .set_password(&json)
+        mail_core::vault_store::write(KEYRING_SERVICE, VAULT_USER, &json)
             .map_err(|e| mail_core::Error::msg(format!("保存到钥匙串失败：{e}")))?;
         *guard = Some(fresh);
     }
@@ -636,11 +633,33 @@ pub fn frontend_log(message: String) {
 #[tauri::command]
 pub fn set_dock_badge(window: tauri::WebviewWindow, count: Option<i64>) -> CmdResult<()> {
     let c = count.filter(|n| *n > 0);
-    match window.set_badge_count(c) {
-        Ok(()) => tracing::info!("程序坞角标已设置：{:?}", c),
-        Err(e) => tracing::warn!("程序坞角标设置失败：{e}"),
+    #[cfg(not(windows))]
+    let r = window.set_badge_count(c);
+    // Windows 任务栏不支持数字角标，用叠加图标（任务栏按钮右下角的红色圆点 1–9、9+）
+    #[cfg(windows)]
+    let r = window.set_overlay_icon(c.and_then(badge_overlay));
+    match r {
+        Ok(()) => tracing::info!("未读角标已设置：{:?}", c),
+        Err(e) => tracing::warn!("未读角标设置失败：{e}"),
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn badge_overlay(n: i64) -> Option<tauri::image::Image<'static>> {
+    let bytes: &'static [u8] = match n {
+        1 => include_bytes!("../icons/badge/1.png"),
+        2 => include_bytes!("../icons/badge/2.png"),
+        3 => include_bytes!("../icons/badge/3.png"),
+        4 => include_bytes!("../icons/badge/4.png"),
+        5 => include_bytes!("../icons/badge/5.png"),
+        6 => include_bytes!("../icons/badge/6.png"),
+        7 => include_bytes!("../icons/badge/7.png"),
+        8 => include_bytes!("../icons/badge/8.png"),
+        9 => include_bytes!("../icons/badge/9.png"),
+        _ => include_bytes!("../icons/badge/9plus.png"),
+    };
+    tauri::image::Image::from_bytes(bytes).ok()
 }
 
 /// 应用数据目录（DESIGN：~/Library/Application Support/com.prompt2app.100mail/）。

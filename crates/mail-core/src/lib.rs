@@ -17,6 +17,8 @@ pub mod sender_icon;
 pub mod smtp;
 pub mod store;
 pub mod vault_merge;
+#[cfg(feature = "vault-store")]
+pub mod vault_store;
 
 /// 内核统一错误。Display 文本是给用户看的中文。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

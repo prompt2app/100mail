@@ -3,13 +3,14 @@
 // 规则：悬停 150ms 出现；移开立即消失；在按钮之间移动（刚消失的 350ms 内）不再等待直接切换；
 // 深色气泡（浅色主题也一样）；带快捷键；自动避开窗口边缘。
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { keysLabel } from "../platform";
 
 const SHOW_DELAY = 150;
 const HOT_MS = 350;
 
 /** 给元素加提示文字（同时保留 aria-label，供读屏）；keys 为快捷键提示，如 "⌘⇧L" 或 "P" */
 export function tipAttrs(label: string, keys?: string): Record<string, string> {
-  return keys ? { "data-tip": label, "data-tip-key": keys, "aria-label": label } : { "data-tip": label, "aria-label": label };
+  return keys ? { "data-tip": label, "data-tip-key": keysLabel(keys), "aria-label": label } : { "data-tip": label, "aria-label": label };
 }
 
 interface TipState {

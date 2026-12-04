@@ -5,12 +5,12 @@
 <h1 align="center">百邮 100mail</h1>
 
 <p align="center">
-  开源、本地优先的 macOS 邮件客户端 · 统一收件箱 · 秒级收信 · 黑名单与收件规则 · 给 AI 用的命令行
+  开源、本地优先的 Mac / Windows 邮件客户端 · 统一收件箱 · 秒级收信 · 黑名单与收件规则 · 给 AI 用的命令行
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0"></a>
-  <img src="https://img.shields.io/badge/platform-macOS%2011%2B-lightgrey" alt="macOS 11+">
+  <img src="https://img.shields.io/badge/platform-macOS%2011%2B%20%7C%20Windows%2010%2F11-lightgrey" alt="macOS 11+ | Windows 10/11">
   <img src="https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20Rust%20%2B%20React-orange" alt="Tauri 2 + Rust + React">
   <a href="https://prompt2app.dev"><img src="https://img.shields.io/badge/by-Prompt2App-0053ce" alt="Prompt2App"></a>
 </p>
@@ -23,11 +23,11 @@
 </p>
 <p align="center"><sub>截图使用内置演示数据，人名与邮箱均为虚构。</sub></p>
 
-百邮（100mail）是一个开源的 macOS 桌面邮箱客户端，用 Tauri 2 + Rust + React 构建，体积小、启动快。支持 QQ 邮箱、163/126、腾讯企业邮、Gmail、iCloud、Outlook 等常见 IMAP/SMTP 邮箱。所有邮件只存在你自己的电脑上，没有云端中转、没有统计上报。
+百邮（100mail）是一个开源的桌面邮箱客户端，支持 macOS 和 Windows，用 Tauri 2 + Rust + React 构建，体积小、启动快。支持 QQ 邮箱、163/126、腾讯企业邮、Gmail、iCloud、Outlook 等常见 IMAP/SMTP 邮箱。所有邮件只存在你自己的电脑上，没有云端中转、没有统计上报。
 
-> **English**: 100mail is an open-source, local-first email client for macOS built with Tauri 2, Rust and React. Unified inbox, fast IMAP sync (tuned for QQ Mail / NetEase / Tencent Exmail), sender blocklist, inbox rules, snooze, undo send, full-text search (Chinese supported), and a CLI so AI agents can read and send mail. Licensed under AGPL-3.0.
+> **English**: 100mail is an open-source, local-first email client for macOS and Windows built with Tauri 2, Rust and React. Unified inbox, fast IMAP sync (tuned for QQ Mail / NetEase / Tencent Exmail), sender blocklist, inbox rules, snooze, undo send, full-text search (Chinese supported), and a CLI so AI agents can read and send mail. Licensed under AGPL-3.0.
 
-**关键词**：邮件客户端 · 邮箱客户端 · macOS 邮件 · IMAP · SMTP · QQ 邮箱 · 163 邮箱 · 腾讯企业邮 · Gmail · 统一收件箱 · 本地优先 · 开源 · Tauri · Rust · React · AI 命令行 · email client · mail app · open source
+**关键词**：邮件客户端 · 邮箱客户端 · macOS 邮件 · Windows 邮件 · IMAP · SMTP · QQ 邮箱 · 163 邮箱 · 腾讯企业邮 · Gmail · 统一收件箱 · 本地优先 · 开源 · Tauri · Rust · React · AI 命令行 · email client · mail app · open source
 
 > ✨ 本项目通过 **[Prompt2App](https://prompt2app.dev)** 在线生成：一句话描述想要的软件，AI 自动写出完整工程并打包。想要类似的软件？[一句话生成一个 →](https://prompt2app.dev/create)
 > <br/>
@@ -39,8 +39,8 @@
 - **统一收件箱**：所有账号的收件箱合并显示；侧栏按类别（收件箱、置顶、草稿、已发送、归档）展开各账号。
 - **秒级收信**：保持连接、每 10 秒核对一次收件箱，服务器有推送时立即收取；针对 QQ / 网易服务器「数量已变、编号未到」的情况，按序号补拉，不用等它一分钟后才对上。电脑睡眠唤醒后立即重新收取。
 - **立即收取**：工具栏刷新或右键账号即可立刻收取；正在进行的同步卡住时会自动放弃并重来。
-- **新邮件通知与角标**：系统通知横幅（多封合并）、程序坞未读数角标。
-- **后台运行**：关闭窗口后继续收信，点程序坞图标恢复，⌘Q 才真正退出。
+- **新邮件通知与角标**：系统通知横幅（多封合并）、程序坞（Windows 为任务栏）未读数角标。
+- **后台运行**：关闭窗口后继续收信。macOS 点程序坞图标恢复、⌘Q 才真正退出；Windows 从任务栏右下角的托盘图标恢复或退出。
 - **正文预取**：收件箱最新邮件的正文提前下载，第一次点开不用等。
 
 **处理邮件**
@@ -67,11 +67,11 @@
 **账号**
 - **一键授权**：Gmail 使用 Google 官方 OAuth2（PKCE）；QQ 邮箱提供「快捷授权码」向导，自动识别剪贴板中的授权码。
 - **账号停用**：暂时不收某个账号的邮件，不用删除。
-- **授权码只存 macOS 钥匙串**，不写入数据库和日志。
+- **授权码只存系统密钥库**（macOS 钥匙串 / Windows 凭据管理器），不写入数据库和日志。
 
 **界面**
 - 浅色 / 深色（中性炭灰）一键切换，跟随系统；小 / 标准 / 大三档界面大小。
-- 完整的 macOS 菜单栏、⌘K 指令中心、可自定义的单键快捷键（`j/k` 移动、`e` 归档、`r` 回复、`c` 写信、`/` 搜索……）。
+- 完整的 macOS 菜单栏（Windows 用 Ctrl 组合键）、⌘K / Ctrl+K 指令中心、可自定义的单键快捷键（`j/k` 移动、`e` 归档、`r` 回复、`c` 写信、`/` 搜索……）。
 - 发件人网站图标作头像（可关闭）；中文 / 英文界面。
 
 **给 AI 用的命令行**
@@ -79,11 +79,16 @@
 
 ## 安装
 
-1. 从 [Releases](https://github.com/prompt2app/100mail/releases) 下载 `100mail_*_aarch64.dmg`（Apple 芯片）。
-2. 打开 dmg，把 100mail 拖入「应用程序」文件夹。
-3. 首次打开如果提示「无法验证开发者」，在「系统设置 → 隐私与安全性」中点击「仍要打开」。
+从 [Releases](https://github.com/prompt2app/100mail/releases) 下载对应的安装包。
 
-系统要求：macOS 11 及以上。
+**macOS**（11 及以上，Apple 芯片）
+1. 下载 `100mail_*_aarch64.dmg`，打开后把 100mail 拖入「应用程序」文件夹。
+2. 首次打开如果提示「无法验证开发者」，在「系统设置 → 隐私与安全性」中点击「仍要打开」。
+
+**Windows**（10 / 11，64 位）
+1. 下载 `100mail_*_x64-setup.exe` 并运行，装在当前用户下，不需要管理员权限。
+2. 安装包还没有做代码签名，如果弹出「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」。
+3. 关闭窗口后百邮在后台继续收信，从任务栏右下角的托盘图标打开或退出。
 
 ## 如何获取授权码
 
@@ -115,7 +120,7 @@
   {"google":{"clientId":"你的客户端ID.apps.googleusercontent.com","clientSecret":"可选，没有就省略"}}
   ```
 
-  路径为 `~/Library/Application Support/com.prompt2app.100mail/oauth.json`。文件存在且 `clientId` 非空时优先使用。
+  路径为 `~/Library/Application Support/com.prompt2app.100mail/oauth.json`（Windows 为 `%APPDATA%\com.prompt2app.100mail\oauth.json`）。文件存在且 `clientId` 非空时优先使用。
 
 - **编译期配置**：打包前设置环境变量，例如
   `P2A_GOOGLE_CLIENT_ID=你的客户端ID P2A_GOOGLE_CLIENT_SECRET=可选 pnpm tauri build --bundles app`。
@@ -131,10 +136,10 @@
 
 ## 隐私
 
-- 所有邮件数据只保存在本机：`~/Library/Application Support/com.prompt2app.100mail/`（数据库 `mail.db`，附件缓存 `attachments/`）。
+- 所有邮件数据只保存在本机：macOS 为 `~/Library/Application Support/com.prompt2app.100mail/`，Windows 为 `%APPDATA%\com.prompt2app.100mail\`（数据库 `mail.db`，附件缓存 `attachments/`）。
 - 百邮不包含任何统计、广告或第三方上报。应用只直接连接你添加的邮箱服务器。
-- 授权码只保存在 macOS 钥匙串中（服务名 `com.prompt2app.100mail`），不写入数据库，也不写入日志。
-- 删除账号会同时删除本地数据和钥匙串中的授权码。
+- 授权码只保存在 macOS 钥匙串 / Windows 凭据管理器中（服务名 `com.prompt2app.100mail`），不写入数据库，也不写入日志。
+- 删除账号会同时删除本地数据和系统密钥库中的授权码。
 
 ## 开发
 
@@ -155,6 +160,10 @@ cd apps/desktop && pnpm tauri dev
 
 # 打包 .app
 cd apps/desktop && pnpm tauri build --bundles app
+
+# 打包 Windows 安装包：在 Windows 上直接 pnpm tauri build；
+# 在 macOS 上交叉打包（需要 cargo-xwin、makensis 和 x86_64-pc-windows-msvc 目标）
+cd apps/desktop && ./scripts/build-windows.sh
 ```
 
 项目结构：
@@ -162,7 +171,7 @@ cd apps/desktop && pnpm tauri build --bundles app
 ```
 crates/mail-core/        纯 Rust 邮件内核（IMAP/SMTP、MIME、存储、同步引擎），不依赖 Tauri
 apps/desktop/src/        React 前端；api.ts 是唯一的后端入口，浏览器中自动使用 mock.ts
-apps/desktop/src-tauri/  Tauri 外壳，把内核命令暴露给前端，授权码存钥匙串
+apps/desktop/src-tauri/  Tauri 外壳，把内核命令暴露给前端，授权码存钥匙串 / 凭据管理器
 crates/mail-cli/         命令行工具 100mail（供 AI 智能体查看和发送邮件）
 ```
 
@@ -174,6 +183,7 @@ crates/mail-cli/         命令行工具 100mail（供 AI 智能体查看和发�
 - 正文搜索只对已下载过正文的邮件生效；未打开的邮件按主题和发件人搜索。
 - 附件缓存目录超过一天的会在打开附件时清理，其余情况不会自动清理。
 - 归档在本地没有归档文件夹时需先访问服务器创建，首次归档会慢几秒。
+- Windows 版是预览：安装包未签名；任务栏未读数用叠加图标显示（1–9、9+）；只有 x64 安装包。macOS 只有 Apple 芯片版本。
 - 黑名单按 From、Sender、Reply-To 地址匹配，可能误拦正常的回复地址，误拦的邮件可在设置的黑名单页恢复。
 
 ## 许可证

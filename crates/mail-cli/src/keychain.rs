@@ -26,10 +26,9 @@ impl KeychainSecrets {
 
     /// 读取保险库。内容损坏（不是 JSON 对象）时报错，而不是当作空表：空表写回去会覆盖其它账号的密码和 token。
     fn read_vault() -> Result<Vault> {
-        let entry = keyring::Entry::new(SERVICE, VAULT_USER).map_err(kc_err)?;
-        match entry.get_password() {
-            Ok(json) => parse_vault(&json),
-            Err(keyring::Error::NoEntry) => Ok(Vault::new()),
+        match mail_core::vault_store::read(SERVICE, VAULT_USER) {
+            Ok(Some(json)) => parse_vault(&json),
+            Ok(None) => Ok(Vault::new()),
             Err(e) => Err(Error::msg(format!("读取钥匙串失败：{e}。请确认允许 100mail 访问钥匙串"))),
         }
     }
@@ -63,9 +62,7 @@ impl KeychainSecrets {
         let fresh = Self::read_vault()?;
         let merged = merge_vault(fresh, &before, &working);
         let json = serde_json::to_string(&merged).map_err(kc_err)?;
-        keyring::Entry::new(SERVICE, VAULT_USER)
-            .map_err(kc_err)?
-            .set_password(&json)
+        mail_core::vault_store::write(SERVICE, VAULT_USER, &json)
             .map_err(|e| Error::msg(format!("保存到钥匙串失败：{e}")))?;
         *self.cache.lock().unwrap_or_else(|p| p.into_inner()) = Some(merged);
         Ok(())

@@ -122,6 +122,7 @@ pub fn lang_of_tag(tag: &str) -> &'static str {
 }
 
 /// `defaults read -g AppleLanguages` 输出一个 plist 数组，取第一项（用户首选语言）。
+#[cfg_attr(windows, allow(dead_code))]
 pub fn first_apple_language(plist_text: &str) -> Option<String> {
     plist_text
         .lines()
@@ -129,6 +130,13 @@ pub fn first_apple_language(plist_text: &str) -> Option<String> {
         .find(|l| !l.is_empty() && l.as_str() != "(" && l.as_str() != ")")
 }
 
+/// Windows 没有 defaults / LANG，用系统区域设置（例如 zh-CN）。
+#[cfg(windows)]
+fn detect_system_language() -> String {
+    lang_of_tag(&sys_locale::get_locale().unwrap_or_default()).to_string()
+}
+
+#[cfg(not(windows))]
 fn detect_system_language() -> String {
     let apple = Command::new("defaults")
         .args(["read", "-g", "AppleLanguages"])
@@ -171,6 +179,7 @@ pub struct MenuState {
 
 /// 构造整个菜单栏。调用方需保证在主线程（见 `refresh`）。
 /// 返回菜单，以及「信息」菜单里需要随选中状态切换 enabled 的项。
+#[cfg_attr(windows, allow(dead_code))]
 pub fn build(app: &AppHandle<Wry>, s: &Settings, has_message: bool) -> tauri::Result<(Menu<Wry>, Vec<MenuItemKind<Wry>>)> {
     let lang = s.language.as_str();
     let tx = |key: &str| text(lang, key);
@@ -376,6 +385,7 @@ pub fn build(app: &AppHandle<Wry>, s: &Settings, has_message: bool) -> tauri::Re
     let zoom = PredefinedMenuItem::zoom(app, Some(tx("window.zoom").as_str()))?;
     let bring_all = PredefinedMenuItem::bring_all_to_front(app, Some(tx("window.bring-all").as_str()))?;
     let window_menu = Submenu::with_items(app, tx("window.name"), true, &[&minimize, &zoom, &sep, &bring_all])?;
+    #[cfg(target_os = "macos")]
     window_menu.set_as_windows_menu_for_nsapp()?;
 
     // 帮助
@@ -383,6 +393,7 @@ pub fn build(app: &AppHandle<Wry>, s: &Settings, has_message: bool) -> tauri::Re
     let help = item("help", "help.help", true, None)?;
     let feedback = item("feedback", "help.feedback", true, None)?;
     let help_menu = Submenu::with_items(app, tx("help.name"), true, &[&shortcuts, &help, &feedback])?;
+    #[cfg(target_os = "macos")]
     help_menu.set_as_help_menu_for_nsapp()?;
 
     let menu = Menu::with_items(
@@ -403,6 +414,19 @@ pub fn build(app: &AppHandle<Wry>, s: &Settings, has_message: bool) -> tauri::Re
 
 /// 安装菜单（启动时调用，主线程）。要求 `MenuState` 已 `app.manage`。
 pub fn install(app: &AppHandle<Wry>, s: &Settings) {
+    // Windows 上不放窗口菜单栏（会挤在标题栏下面），改用托盘图标；快捷键由前端处理
+    #[cfg(windows)]
+    {
+        *app.state::<MenuState>().lang.lock().unwrap() = s.language.clone();
+        crate::tray::install(app, s);
+        return;
+    }
+    #[cfg(not(windows))]
+    install_menu_bar(app, s);
+}
+
+#[cfg(not(windows))]
+fn install_menu_bar(app: &AppHandle<Wry>, s: &Settings) {
     let state = app.state::<MenuState>();
     let has_message = state.has_message.load(Ordering::SeqCst);
     *state.lang.lock().unwrap() = s.language.clone();

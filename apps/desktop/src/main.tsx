@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { IS_WIN, installWindowsShortcuts } from "./platform";
 import "./styles/global.css";
 import "./styles/round2-ui.css";
 import "./styles/unified.css";
@@ -17,6 +18,11 @@ import "./styles/r9-quick-reply.css";
 import "./styles/r10-rules.css";
 import "./styles/r11-fixes.css";
 import "./styles/r12-list.css";
+import "./styles/r13-windows.css";
+
+// Windows：样式微调（字体、无红绿灯留白）和 Ctrl 快捷键
+if (IS_WIN) document.documentElement.classList.add("platform-win");
+installWindowsShortcuts();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -6,6 +6,8 @@ mod cli;
 mod commands;
 mod menu;
 mod notify;
+#[cfg(windows)]
+mod tray;
 
 use std::sync::Arc;
 
@@ -13,11 +15,22 @@ use commands::{AppState, KeyringSecrets, TauriSink};
 use mail_core::engine::Engine;
 use tauri::Manager;
 
-/// 日志写到 ~/Library/Logs/100mail/100mail.log（启动时超过 5MB 就清空重写），
+/// 日志目录：macOS ~/Library/Logs/100mail，Windows %LOCALAPPDATA%\100mail\logs。
+fn log_dir() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("100mail").join("logs"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Library/Logs/100mail"))
+    }
+}
+
+/// 日志写到 log_dir()/100mail.log（启动时超过 5MB 就清空重写），
 /// 用于排查「一直在同步」「收不到信」这类问题：每个账号、每个文件夹的同步开始/结束/错误都会记录。
 fn init_logging() {
-    let Some(home) = std::env::var_os("HOME") else { return };
-    let dir = std::path::Path::new(&home).join("Library/Logs/100mail");
+    let Some(dir) = log_dir() else { return };
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("100mail.log");
     if std::fs::metadata(&path).map(|m| m.len() > 5 * 1024 * 1024).unwrap_or(false) {
@@ -36,7 +49,11 @@ fn init_logging() {
 
 pub fn run() {
     init_logging();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Windows：已经在运行时再次打开（开始菜单、桌面快捷方式）只把原来的窗口叫出来。必须是第一个插件。
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)));
+    builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())

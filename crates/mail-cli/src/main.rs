@@ -101,8 +101,17 @@ fn data_dir(arg: Option<PathBuf>) -> Result<PathBuf, Failure> {
     if let Some(p) = std::env::var_os("MAIL100_DATA_DIR") {
         return Ok(PathBuf::from(p));
     }
-    let home = std::env::var_os("HOME").ok_or_else(|| fail("找不到 HOME 目录"))?;
-    Ok(PathBuf::from(home).join("Library/Application Support/com.prompt2app.100mail"))
+    // 与桌面应用的 app_data_dir 一致：macOS ~/Library/Application Support/<id>，Windows %APPDATA%\<id>
+    #[cfg(windows)]
+    {
+        let appdata = std::env::var_os("APPDATA").ok_or_else(|| fail("找不到 APPDATA 目录"))?;
+        Ok(PathBuf::from(appdata).join("com.prompt2app.100mail"))
+    }
+    #[cfg(not(windows))]
+    {
+        let home = std::env::var_os("HOME").ok_or_else(|| fail("找不到 HOME 目录"))?;
+        Ok(PathBuf::from(home).join("Library/Application Support/com.prompt2app.100mail"))
+    }
 }
 
 /// 密钥来源：默认 macOS 钥匙串。

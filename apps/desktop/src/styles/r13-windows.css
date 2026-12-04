@@ -1,0 +1,15 @@
+/* Windows（html.platform-win，见 src/platform.ts）：系统字体用 Segoe UI + 微软雅黑；
+   WebView2 默认滚动条较粗，改细一点，和 macOS 的浮动滚动条观感接近。 */
+html.platform-win {
+  --font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+}
+html.platform-win ::-webkit-scrollbar { width: 10px; height: 10px; }
+html.platform-win ::-webkit-scrollbar-track { background: transparent; }
+html.platform-win ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text, #888) 22%, transparent);
+  border: 3px solid transparent;
+  border-radius: 8px;
+  background-clip: padding-box;
+}
+html.platform-win ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text, #888) 38%, transparent); }

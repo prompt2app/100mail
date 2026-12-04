@@ -8,6 +8,7 @@ import type { Folder, MessageSummary } from "../types";
 import { Icon, type IconName } from "./Icon";
 import { tipAttrs } from "./Tooltip";
 import "../styles/reader-more.css";
+import { keysLabel } from "../platform";
 
 type SubId = "block" | "move" | "print" | "copy" | "export";
 
@@ -246,7 +247,7 @@ function SubItem({
   return (
     <button role="menuitem" className="rm-subitem" disabled={disabled} onClick={onClick} {...(tip ? tipAttrs(tip) : {})}>
       <span className="rm-label">{label}</span>
-      {kbd && <kbd>{kbd}</kbd>}
+      {kbd && <kbd>{keysLabel(kbd)}</kbd>}
     </button>
   );
 }

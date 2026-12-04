@@ -8,6 +8,7 @@ import { Icon } from "./Icon";
 import { BlocklistTab } from "./BlocklistTab";
 import { RulesTab } from "./RulesTab";
 import { AgentsTab } from "./AgentsTab";
+import { keyCap } from "../platform";
 
 type Tab = "accounts" | "general" | "blocklist" | "rules" | "agents" | "shortcuts";
 
@@ -436,7 +437,7 @@ function ShortcutsTab() {
             <span>{t(s.label)}</span>
             <span className="keys">
               {s.keys.map((k) => (
-                <kbd key={k}>{k}</kbd>
+                <kbd key={k}>{keyCap(k)}</kbd>
               ))}
             </span>
           </div>

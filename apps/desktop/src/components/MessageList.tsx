@@ -10,6 +10,7 @@ import { beforeDateInput, groupRange, relativeBefore } from "./DateArchive";
 import { useExclusivePopup } from "../popups";
 import { SenderAvatar } from "./SenderAvatar";
 import "../styles/r15-list.css";
+import { modKey } from "../platform";
 
 export interface ListActions {
   archive: (m: MessageSummary) => void;
@@ -528,7 +529,7 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
                   className={cls}
                   style={{ top, height: rowH }}
                   onClick={(e) => {
-                    if (e.metaKey || e.shiftKey || selecting) props.onRowClick(m, { shift: e.shiftKey, toggle: e.metaKey || !e.shiftKey });
+                    if (modKey(e) || e.shiftKey || selecting) props.onRowClick(m, { shift: e.shiftKey, toggle: modKey(e) || !e.shiftKey });
                     else props.onOpen(m);
                   }}
                   onContextMenu={(e) => {

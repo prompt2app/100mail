@@ -1,3 +1,4 @@
+import { winText } from "./platform";
 // 文案字典：中文为默认，英文同步提供。所有用户可见文案都走 t()。
 export type Lang = "zh" | "en";
 
@@ -1279,7 +1280,7 @@ const dictionaries: Record<Lang, Record<TranslationKey, string>> = {
 };
 
 export function translate(lang: Lang, key: TranslationKey, vars?: Record<string, string | number>): string {
-  let text = dictionaries[lang][key] ?? dictionaries.zh[key] ?? key;
+  let text = winText(key, lang, dictionaries[lang][key] ?? dictionaries.zh[key] ?? key);
   if (vars) {
     for (const [k, v] of Object.entries(vars)) text = text.split(`{${k}}`).join(String(v));
   }

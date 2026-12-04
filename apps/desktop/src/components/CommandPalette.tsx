@@ -7,6 +7,7 @@ import type { Folder, MessageSummary } from "../types";
 import { COMMANDS, PALETTE_EVENT, READER_CMD_EVENT } from "../commands";
 import { Icon, type IconName } from "./Icon";
 import "../styles/command-palette.css";
+import { keysLabel } from "../platform";
 
 /** 阅读区专用的命令 id（其余由 App 的 menuActions 执行） */
 const READER_IDS = new Set([
@@ -205,7 +206,7 @@ export function CommandPalette({ activeSummary, folders, onRun }: Props) {
                 <Icon name={e.icon} size={16} />
               </span>
               <span className="cp-label">{e.label}</span>
-              {e.keys && <kbd>{e.keys}</kbd>}
+              {e.keys && <kbd>{keysLabel(e.keys)}</kbd>}
             </li>
           ))}
           {list.length === 0 && <li className="cp-empty">{t("cpEmpty")}</li>}
