@@ -486,7 +486,7 @@ function RtBtn(props: { icon: IconName; label: string; onClick: () => void }) {
   );
 }
 
-function ScheduleMenu(props: { lang: "zh" | "en"; onPick: (o: TimeOption) => void; onCustom: () => void; onClose: () => void }) {
+function ScheduleMenu(props: { lang: import("../i18n").Lang; onPick: (o: TimeOption) => void; onCustom: () => void; onClose: () => void }) {
   const { t } = useT();
   const items: { o: TimeOption; label: string; hint: string }[] = [
     { o: "h1", label: t("schedule1h"), hint: "" },

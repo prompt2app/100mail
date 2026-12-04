@@ -246,7 +246,7 @@ export function AuthCodeWizard({ provider, onBack, onClose, onDone, onError }: P
               </button>
               <span className="aw-grow" />
               <button type="button" className="aw-btn primary" disabled={!validEmail} onClick={() => void openWindow()}>
-                {t("awGetCode", { name: meta.shortName })}
+                {t("awGetCode", { name: t(meta.nameKey) })}
               </button>
             </div>
           </section>

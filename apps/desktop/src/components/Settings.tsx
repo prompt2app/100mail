@@ -9,6 +9,7 @@ import { BlocklistTab } from "./BlocklistTab";
 import { RulesTab } from "./RulesTab";
 import { AgentsTab } from "./AgentsTab";
 import { keyCap } from "../platform";
+import { LANG_OPTIONS } from "../i18n";
 
 type Tab = "accounts" | "general" | "blocklist" | "rules" | "agents" | "shortcuts";
 
@@ -324,10 +325,7 @@ function GeneralTab({ settings, onChange }: { settings: Settings; onChange: (s: 
       <Row label={t("languageLabel")}>
         <Seg
           value={settings.language}
-          options={[
-            { v: "zh", label: "中文" },
-            { v: "en", label: "English" },
-          ]}
+          options={LANG_OPTIONS}
           onChange={(v) => set("language", v as Settings["language"])}
         />
       </Row>

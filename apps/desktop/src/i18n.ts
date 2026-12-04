@@ -1,6 +1,23 @@
 import { winText } from "./platform";
-// 文案字典：中文为默认，英文同步提供。所有用户可见文案都走 t()。
-export type Lang = "zh" | "en";
+import { ja } from "./locales/ja";
+import { ko } from "./locales/ko";
+// 文案字典：中文为默认，英文、日语、韩语同步提供（日韩在 src/locales/）。所有用户可见文案都走 t()。
+export type Lang = "zh" | "en" | "ja" | "ko";
+
+/** 设置里的语言选项（显示各自语言的名字）。 */
+export const LANG_OPTIONS: { v: Lang; label: string }[] = [
+  { v: "zh", label: "中文" },
+  { v: "en", label: "English" },
+  { v: "ja", label: "日本語" },
+  { v: "ko", label: "한국어" },
+];
+
+/** 日期格式化用的区域代码。 */
+export const LOCALE_OF: Record<Lang, string> = { zh: "zh-CN", en: "en-US", ja: "ja-JP", ko: "ko-KR" };
+
+export function isLang(v: unknown): v is Lang {
+  return v === "zh" || v === "en" || v === "ja" || v === "ko";
+}
 
 const zh = {
   appName: "百邮",
@@ -641,6 +658,33 @@ const zh = {
   ruleDomainIs: "发件人域名是 @",
   accountDisabledToast: "已停用，不再收取这个账号的邮件",
   accountEnabledToast: "已启用，正在同步",
+  // 服务商名称和授权码说明（键名用服务商 id，- 换成 _；见 AddAccount 的 providerText）
+  providerName_qq: "QQ 邮箱",
+  providerHint_qq: "登录 QQ 邮箱网页版 → 设置 → 账户 → 开启 IMAP/SMTP 服务，按提示用手机发送短信后获得 16 位授权码。这里填写的是授权码，不是 QQ 密码。",
+  providerName_163: "网易 163 邮箱",
+  providerHint_163: "登录网页版邮箱 → 设置 → POP3/SMTP/IMAP，开启 IMAP 服务并设置客户端授权密码。填写的是授权密码，不是登录密码。",
+  providerName_126: "网易 126 邮箱",
+  providerHint_126: "登录网页版邮箱 → 设置 → POP3/SMTP/IMAP，开启 IMAP 服务并设置客户端授权密码。",
+  providerName_yeah: "网易 yeah.net",
+  providerHint_yeah: "在网页版设置中开启 IMAP，并设置客户端授权密码。",
+  providerName_exmail: "腾讯企业邮",
+  providerHint_exmail: "企业邮箱后台或网页版「设置 → 邮箱绑定 / 客户端设置」中开启 IMAP/SMTP，使用客户端专用密码。",
+  providerName_aliyun_qiye: "阿里企业邮",
+  providerHint_aliyun_qiye: "企业邮箱网页版 → 设置 → 客户端设置，开启 IMAP/SMTP；密码为邮箱登录密码或客户端专用密码（以管理员设置为准）。",
+  providerName_sina: "新浪邮箱",
+  providerHint_sina: "网页版邮箱 → 设置 → 客户端 → 开启 IMAP/SMTP 服务，并按提示设置客户端登录密码。",
+  providerName_gmail: "Gmail",
+  providerHint_gmail: "需要先开启两步验证，然后在 Google 账号「应用专用密码」里生成一个 16 位密码，填在这里。普通登录密码无法使用。",
+  providerName_outlook: "Outlook / Hotmail",
+  providerHint_outlook: "Outlook 个人版已停用基础密码登录，需在微软账号安全设置里使用应用密码，或改用 OAuth（本应用暂不支持）。",
+  providerName_office365: "Microsoft 365 企业邮箱",
+  providerHint_office365: "管理员需为邮箱开启 IMAP 和 SMTP AUTH；多数租户需要 OAuth，本应用暂不支持，可能无法登录。",
+  providerName_icloud: "iCloud 邮件",
+  providerHint_icloud: "在 apple.com 账户安全页面生成「App 专用密码」，填在这里（不是 Apple ID 登录密码）。",
+  providerName_yahoo: "Yahoo 邮箱",
+  providerHint_yahoo: "在 Yahoo 账户安全设置中生成「应用密码」，填在这里。",
+  providerName_foxmail: "Foxmail",
+  providerHint_foxmail: "Foxmail 使用 QQ 邮箱的服务器，需在 QQ 邮箱网页版开启 IMAP/SMTP 并获取授权码。",
 } as const;
 
 export type TranslationKey = keyof typeof zh;
@@ -1272,15 +1316,50 @@ const en: Record<TranslationKey, string> = {
   ruleDomainIs: "Sender domain is @",
   accountDisabledToast: "Disabled; mail for this account is no longer fetched",
   accountEnabledToast: "Enabled; syncing now",
+  providerName_qq: "QQ Mail",
+  providerHint_qq: "Sign in to QQ Mail on the web → Settings → Account → turn on the IMAP/SMTP service, then send the SMS from your phone as prompted to get a 16-character authorization code. Enter that code here, not your QQ password.",
+  providerName_163: "NetEase 163 Mail",
+  providerHint_163: "Sign in to webmail → Settings → POP3/SMTP/IMAP, turn on IMAP and set a client authorization password. Enter that password here, not your login password.",
+  providerName_126: "NetEase 126 Mail",
+  providerHint_126: "Sign in to webmail → Settings → POP3/SMTP/IMAP, turn on IMAP and set a client authorization password.",
+  providerName_yeah: "NetEase yeah.net",
+  providerHint_yeah: "Turn on IMAP in the webmail settings and set a client authorization password.",
+  providerName_exmail: "Tencent Exmail",
+  providerHint_exmail: "Turn on IMAP/SMTP in the admin console or in webmail under Settings → Mailbox binding / Client settings, and use a client-specific password.",
+  providerName_aliyun_qiye: "Alibaba Mail (Business)",
+  providerHint_aliyun_qiye: "In webmail → Settings → Client settings, turn on IMAP/SMTP. The password is your mailbox login password or a client-specific password, depending on your administrator's settings.",
+  providerName_sina: "Sina Mail",
+  providerHint_sina: "In webmail → Settings → Client, turn on the IMAP/SMTP service and set a client login password as prompted.",
+  providerName_gmail: "Gmail",
+  providerHint_gmail: "Turn on 2-Step Verification first, then generate a 16-character password under App passwords in your Google Account and enter it here. Your normal login password won't work.",
+  providerName_outlook: "Outlook / Hotmail",
+  providerHint_outlook: "Personal Outlook accounts no longer allow basic password sign-in. Use an app password from your Microsoft account security settings, or OAuth (not supported in this app yet).",
+  providerName_office365: "Microsoft 365 (work)",
+  providerHint_office365: "Your administrator must enable IMAP and SMTP AUTH for the mailbox. Most tenants require OAuth, which this app doesn't support yet, so sign-in may fail.",
+  providerName_icloud: "iCloud Mail",
+  providerHint_icloud: "Generate an app-specific password on the Sign-In and Security page at account.apple.com and enter it here (not your Apple ID password).",
+  providerName_yahoo: "Yahoo Mail",
+  providerHint_yahoo: "Generate an app password in your Yahoo account security settings and enter it here.",
+  providerName_foxmail: "Foxmail",
+  providerHint_foxmail: "Foxmail uses QQ Mail's servers: turn on IMAP/SMTP in QQ Mail on the web and get an authorization code.",
 };
 
-const dictionaries: Record<Lang, Record<TranslationKey, string>> = {
+const dictionaries: Record<Lang, Partial<Record<TranslationKey, string>>> = {
   zh: zh as unknown as Record<TranslationKey, string>,
   en,
+  ja,
+  ko,
 };
 
+/** 字典里有没有这个键（服务商名称、说明这类按 id 拼出来的键用）。 */
+export function hasTranslation(key: string): key is TranslationKey {
+  return key in zh;
+}
+
 export function translate(lang: Lang, key: TranslationKey, vars?: Record<string, string | number>): string {
-  let text = winText(key, lang, dictionaries[lang][key] ?? dictionaries.zh[key] ?? key);
+  // 日语、韩语缺的键先回退英文，再回退中文
+  const raw = dictionaries[lang]?.[key] ?? (lang === "zh" ? undefined : dictionaries.en[key]) ?? dictionaries.zh[key] ?? key;
+  let text = winText(key, lang, raw);
   if (vars) {
     for (const [k, v] of Object.entries(vars)) text = text.split(`{${k}}`).join(String(v));
   }

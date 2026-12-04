@@ -239,7 +239,7 @@ export interface Settings {
   threaded: boolean;
   loadRemoteImages: "never" | "ask" | "always";
   theme: "system" | "light" | "dark";
-  language: "zh" | "en";
+  language: import("./i18n").Lang;
   markReadOnOpen: boolean;
   notifications: boolean;
   uiScale: "small" | "standard" | "large";

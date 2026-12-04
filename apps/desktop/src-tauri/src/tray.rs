@@ -10,16 +10,8 @@ use mail_core::model::Settings;
 
 const TRAY_ID: &str = "main";
 
-fn label(lang: &str, key: &str) -> &'static str {
-    let en = lang == "en";
-    match key {
-        "open" => if en { "Open 100mail" } else { "打开百邮" },
-        "compose" => if en { "New Message" } else { "写邮件" },
-        "sync" => if en { "Fetch Now" } else { "立即收取" },
-        "settings" => if en { "Settings…" } else { "设置…" },
-        "quit" => if en { "Quit 100mail" } else { "退出百邮" },
-        _ => "",
-    }
+fn label(lang: &str, key: &str) -> String {
+    crate::menu::text(lang, &format!("tray.{key}"))
 }
 
 fn build_menu(app: &AppHandle<Wry>, lang: &str) -> tauri::Result<Menu<Wry>> {

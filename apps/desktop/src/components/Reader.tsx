@@ -59,7 +59,7 @@ interface Props {
   remoteHtml: Record<string, string>;
   actions: ReaderActions;
   onRetry: () => void;
-  lang: "zh" | "en";
+  lang: import("../i18n").Lang;
   /** 深色主题：邮件正文用深底浅字；设计型 HTML 邮件放圆角白卡片 */
   dark?: boolean;
   /** 快速回复小窗（由 App 持有状态） */
@@ -398,7 +398,7 @@ interface CardProps {
   open: boolean;
   isLatest: boolean;
   dark?: boolean;
-  lang: "zh" | "en";
+  lang: import("../i18n").Lang;
   accountEmail?: string;
   onToggle: () => void;
   remoteHtml?: string;

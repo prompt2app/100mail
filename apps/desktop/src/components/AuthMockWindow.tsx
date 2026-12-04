@@ -35,7 +35,7 @@ export function AuthMockWindow({ provider, onCode, onClose }: Props) {
           <span className="aw-mock-dots" aria-hidden="true">
             <i /> <i /> <i />
           </span>
-          <span className="aw-mock-title">{meta.shortName} · {t("awStageCode")}</span>
+          <span className="aw-mock-title">{t(meta.nameKey)} · {t("awStageCode")}</span>
           <button type="button" className="aw-mock-x" onClick={onClose} aria-label={t("awMockClose")}>
             ×
           </button>

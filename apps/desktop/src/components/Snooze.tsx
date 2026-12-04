@@ -4,6 +4,7 @@ import { useExclusivePopup } from "../popups";
 import { timeFor, type TimeOption } from "../utils";
 import { CustomTime } from "./Compose";
 import { Icon } from "./Icon";
+import { LOCALE_OF } from "../i18n";
 
 interface Props {
   rect: DOMRect;
@@ -60,8 +61,10 @@ export function SnoozeMenu({ rect, onPick, onClose }: Props) {
   const fmt = (ts: number) => {
     const d = new Date(ts);
     const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-    const dow = lang === "zh" ? ["日", "一", "二", "三", "四", "五", "六"][d.getDay()] : d.toLocaleDateString("en-US", { weekday: "short" });
-    return lang === "zh" ? `周${dow} ${hm}` : `${dow} ${hm}`;
+    if (lang === "zh") return `周${["日", "一", "二", "三", "四", "五", "六"][d.getDay()]} ${hm}`;
+    // 日语「(金) 08:00」、韩语「(금) 08:00」、英文「Fri 08:00」
+    const dow = d.toLocaleDateString(LOCALE_OF[lang], { weekday: "short" });
+    return lang === "en" ? `${dow} ${hm}` : `(${dow}) ${hm}`;
   };
 
   return (

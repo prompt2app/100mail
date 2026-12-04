@@ -11,7 +11,6 @@ use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 
 /// 合并通知的标题（与应用内 toast 的说法保持一致）。
-pub const APP_TITLE: &str = "百邮 · 新邮件";
 /// 摘要每行最多的字符数（大约两行、每行一百来个字符的宽度，这里取保守值）。
 const SNIPPET_LINE_CHARS: usize = 60;
 /// 摘要最多几行，超出的末尾加省略号。
@@ -38,23 +37,23 @@ impl Banner {
 }
 
 /// 发件人显示名：有名字用名字，否则用地址；都没有时给一个占位。
-pub fn sender_label(from: &Address) -> String {
+pub fn sender_label(from: &Address, lang: &str) -> String {
     if let Some(name) = from.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         return name.to_string();
     }
     let email = from.email.trim();
     if email.is_empty() {
-        "未知发件人".to_string()
+        crate::menu::text(lang, "notify.unknown-sender")
     } else {
         email.to_string()
     }
 }
 
 /// 主题：空主题显示为「（无主题）」，与列表里的写法一致。
-pub fn subject_label(subject: &str) -> String {
+pub fn subject_label(subject: &str, lang: &str) -> String {
     let s = subject.trim();
     if s.is_empty() {
-        "（无主题）".to_string()
+        crate::menu::text(lang, "notify.no-subject")
     } else {
         s.to_string()
     }
@@ -83,10 +82,10 @@ pub fn preview_lines(snippet: &str) -> String {
 }
 
 /// 一封邮件对应的一条通知：标题=发件人，副标题=主题，正文=摘要两行。
-pub fn banner_of(m: &MessageSummary) -> Banner {
+pub fn banner_of(m: &MessageSummary, lang: &str) -> Banner {
     Banner {
-        title: sender_label(&m.from),
-        subtitle: subject_label(&m.subject),
+        title: sender_label(&m.from, lang),
+        subtitle: subject_label(&m.subject, lang),
         body: preview_lines(&m.snippet),
     }
 }
@@ -96,17 +95,17 @@ pub fn banner_of(m: &MessageSummary) -> Banner {
 /// - 总数超出的部分合并成一条「另外 N 封新邮件」。
 ///
 /// 旧版本发来的事件没有 `items`，这时退回到只用 `latest` 一封。
-pub fn plan_banners(ev: &NewMailEvent) -> Vec<Banner> {
+pub fn plan_banners(ev: &NewMailEvent, lang: &str) -> Vec<Banner> {
     let fallback = std::slice::from_ref(&ev.latest);
     let items: &[MessageSummary] = if ev.items.is_empty() { fallback } else { &ev.items };
     let shown = &items[..items.len().min(NEW_MAIL_ITEMS)];
-    let mut out: Vec<Banner> = shown.iter().map(banner_of).collect();
+    let mut out: Vec<Banner> = shown.iter().map(|m| banner_of(m, lang)).collect();
     let rest = ev.count - shown.len() as i64;
     if rest > 0 {
         out.push(Banner {
-            title: APP_TITLE.to_string(),
+            title: crate::menu::text(lang, "notify.title"),
             subtitle: String::new(),
-            body: format!("另外 {rest} 封新邮件"),
+            body: crate::menu::text_with(lang, "notify.more", &[("n", &rest.to_string())]),
         });
     }
     out
@@ -114,7 +113,7 @@ pub fn plan_banners(ev: &NewMailEvent) -> Vec<Banner> {
 
 /// 发出一次新邮件事件的全部通知，并写日志：发了几条、走的哪条路径、有没有错误。
 pub fn notify_new_mail(app: &AppHandle, ev: &NewMailEvent) {
-    let banners = plan_banners(ev);
+    let banners = plan_banners(ev, &crate::menu::current_lang(app));
     let backend = backend_name();
     tracing::info!(
         "新邮件通知：账号 {} 本轮新增 {} 封，发出 {} 条通知（通道：{}）",
@@ -364,16 +363,16 @@ mod tests {
 
     #[test]
     fn sender_prefers_name_then_email() {
-        assert_eq!(sender_label(&addr(Some("张三"), "z@x.com")), "张三");
-        assert_eq!(sender_label(&addr(Some("  "), "z@x.com")), "z@x.com");
-        assert_eq!(sender_label(&addr(None, "z@x.com")), "z@x.com");
-        assert_eq!(sender_label(&addr(None, "")), "未知发件人");
+        assert_eq!(sender_label(&addr(Some("张三"), "z@x.com"), "zh"), "张三");
+        assert_eq!(sender_label(&addr(Some("  "), "z@x.com"), "zh"), "z@x.com");
+        assert_eq!(sender_label(&addr(None, "z@x.com"), "zh"), "z@x.com");
+        assert_eq!(sender_label(&addr(None, ""), "zh"), "未知发件人");
     }
 
     #[test]
     fn empty_subject_gets_placeholder() {
-        assert_eq!(subject_label("  周报 "), "周报");
-        assert_eq!(subject_label("   "), "（无主题）");
+        assert_eq!(subject_label("  周报 ", "zh"), "周报");
+        assert_eq!(subject_label("   ", "zh"), "（无主题）");
     }
 
     #[test]
@@ -398,7 +397,7 @@ mod tests {
 
     #[test]
     fn banner_uses_sender_subject_and_preview() {
-        let b = banner_of(&msg(Some("李四"), "l@x.com", "合同已签", "请查收附件", 1));
+        let b = banner_of(&msg(Some("李四"), "l@x.com", "合同已签", "请查收附件", 1), "zh");
         assert_eq!(b.title, "李四");
         assert_eq!(b.subtitle, "合同已签");
         assert_eq!(b.body, "请查收附件");
@@ -406,16 +405,16 @@ mod tests {
 
     #[test]
     fn plain_body_puts_subject_first() {
-        let b = banner_of(&msg(None, "l@x.com", "主题A", "摘要B", 1));
+        let b = banner_of(&msg(None, "l@x.com", "主题A", "摘要B", 1), "zh");
         assert_eq!(b.plain_body(), "主题A\n摘要B");
-        let merged = Banner { title: APP_TITLE.into(), subtitle: String::new(), body: "另外 2 封新邮件".into() };
+        let merged = Banner { title: crate::menu::text("zh", "notify.title").into(), subtitle: String::new(), body: "另外 2 封新邮件".into() };
         assert_eq!(merged.plain_body(), "另外 2 封新邮件");
     }
 
     #[test]
     fn up_to_three_mails_each_get_their_own_banner() {
         let items = vec![msg(None, "a@x", "一", "", 3), msg(None, "b@x", "二", "", 2), msg(None, "c@x", "三", "", 1)];
-        let plan = plan_banners(&event(3, items));
+        let plan = plan_banners(&event(3, items), "zh");
         assert_eq!(plan.len(), 3);
         assert_eq!(plan.iter().map(|b| b.subtitle.as_str()).collect::<Vec<_>>(), vec!["一", "二", "三"]);
     }
@@ -423,9 +422,9 @@ mod tests {
     #[test]
     fn more_than_three_mails_merge_the_rest_into_one_banner() {
         let items = vec![msg(None, "a@x", "一", "", 4), msg(None, "b@x", "二", "", 3), msg(None, "c@x", "三", "", 2)];
-        let plan = plan_banners(&event(7, items));
+        let plan = plan_banners(&event(7, items), "zh");
         assert_eq!(plan.len(), 4);
-        assert_eq!(plan[3].title, APP_TITLE);
+        assert_eq!(plan[3].title, crate::menu::text("zh", "notify.title"));
         assert_eq!(plan[3].subtitle, "");
         assert_eq!(plan[3].body, "另外 4 封新邮件");
     }
@@ -434,7 +433,7 @@ mod tests {
     fn legacy_event_without_items_falls_back_to_latest() {
         let latest = msg(Some("王五"), "w@x", "旧事件", "摘要", 1);
         let ev = NewMailEvent { account_id: "acc".into(), count: 1, latest, items: vec![] };
-        let plan = plan_banners(&ev);
+        let plan = plan_banners(&ev, "zh");
         assert_eq!(plan.len(), 1);
         assert_eq!(plan[0].title, "王五");
         assert_eq!(plan[0].subtitle, "旧事件");
@@ -444,7 +443,7 @@ mod tests {
     fn legacy_event_with_many_mails_still_reports_the_rest() {
         let latest = msg(None, "w@x", "最新", "", 1);
         let ev = NewMailEvent { account_id: "acc".into(), count: 5, latest, items: vec![] };
-        let plan = plan_banners(&ev);
+        let plan = plan_banners(&ev, "zh");
         assert_eq!(plan.len(), 2);
         assert_eq!(plan[1].body, "另外 4 封新邮件");
     }

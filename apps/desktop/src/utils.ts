@@ -1,5 +1,5 @@
 import type { Address, MessageSummary } from "./types";
-import type { Lang, TranslationKey } from "./i18n";
+import { LOCALE_OF, type Lang, type TranslationKey } from "./i18n";
 
 /** 文件夹显示名：系统文件夹按角色取中文/英文文案，自定义文件夹用服务器上的名字 */
 export function folderDisplayName(f: { role: string; name: string }, t: (k: TranslationKey) => string): string {
@@ -75,34 +75,47 @@ export function formatSize(bytes: number): string {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+/** 今天 / 昨天 / 明天（日期函数不拿 t()，这里放一份小表）。 */
+const REL_DAY: Record<Lang, { today: string; yesterday: string; tomorrow: string }> = {
+  zh: { today: "今天", yesterday: "昨天", tomorrow: "明天" },
+  en: { today: "Today", yesterday: "Yesterday", tomorrow: "Tomorrow" },
+  ja: { today: "今日", yesterday: "昨日", tomorrow: "明日" },
+  ko: { today: "오늘", yesterday: "어제", tomorrow: "내일" },
+};
+
+/** 月日：中文 12月4日，其它语言按各自区域格式（英文 Dec 4、日语 12月4日、韩语 12월 4일）。 */
+function monthDay(d: Date, lang: Lang): string {
+  if (lang === "zh") return `${d.getMonth() + 1}月${d.getDate()}日`;
+  return d.toLocaleDateString(LOCALE_OF[lang], { month: "short", day: "numeric" });
+}
+
 export function formatTime(ts: number, lang: Lang): string {
   const d = new Date(ts);
   const now = new Date();
   const sameDay = d.toDateString() === now.toDateString();
   if (sameDay) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const yesterday = new Date(now.getTime() - 24 * HOUR);
-  if (d.toDateString() === yesterday.toDateString()) return lang === "zh" ? "昨天" : "Yesterday";
-  if (d.getFullYear() === now.getFullYear()) {
-    return lang === "zh" ? `${d.getMonth() + 1}月${d.getDate()}日` : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  }
-  return lang === "zh" ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}` : d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+  if (d.toDateString() === yesterday.toDateString()) return REL_DAY[lang].yesterday;
+  if (d.getFullYear() === now.getFullYear()) return monthDay(d, lang);
+  if (lang === "zh" || lang === "ja") return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+  return d.toLocaleDateString(LOCALE_OF[lang], { year: "numeric", month: "short", day: "numeric" });
 }
 
 export function formatDateTime(ts: number, lang: Lang): string {
   const d = new Date(ts);
   const now = new Date();
   const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  if (d.toDateString() === now.toDateString()) return lang === "zh" ? `今天 ${hm}` : `Today ${hm}`;
+  if (d.toDateString() === now.toDateString()) return `${REL_DAY[lang].today} ${hm}`;
   const tomorrow = new Date(now.getTime() + 24 * HOUR);
-  if (d.toDateString() === tomorrow.toDateString()) return lang === "zh" ? `明天 ${hm}` : `Tomorrow ${hm}`;
-  const md = lang === "zh" ? `${d.getMonth() + 1}月${d.getDate()}日` : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  return `${md} ${hm}`;
+  if (d.toDateString() === tomorrow.toDateString()) return `${REL_DAY[lang].tomorrow} ${hm}`;
+  return `${monthDay(d, lang)} ${hm}`;
 }
 
 export function formatFullDate(ts: number, lang: Lang): string {
   const d = new Date(ts);
   const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  if (lang === "zh") return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+  if (lang === "zh" || lang === "ja") return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+  if (lang === "ko") return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 ${hm}`;
   return d.toLocaleString("en-US", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
@@ -223,13 +236,17 @@ export function safeHtml(html: string): string {
 }
 
 /** 回复/转发时的引用块（lang 决定引用头的语言） */
-export function quoteBlock(fromLabel: string, dateLabel: string, html: string, text?: string, lang: "zh" | "en" = "zh"): string {
+export function quoteBlock(fromLabel: string, dateLabel: string, html: string, text?: string, lang: Lang = "zh"): string {
   const raw = html && html.trim() ? html : `<p>${escapeHtml(text ?? "").replace(/\n/g, "<br>")}</p>`;
   const body = safeHtml(raw);
-  const head =
-    lang === "en"
-      ? `On ${escapeHtml(dateLabel)}, ${escapeHtml(fromLabel)} wrote:`
-      : `${escapeHtml(dateLabel)} ${escapeHtml(fromLabel)} 写道：`;
+  const dl = escapeHtml(dateLabel);
+  const fl = escapeHtml(fromLabel);
+  const head = {
+    zh: `${dl} ${fl} 写道：`,
+    en: `On ${dl}, ${fl} wrote:`,
+    ja: `${dl}、${fl} さんは書きました：`,
+    ko: `${dl}에 ${fl} 님이 작성:`,
+  }[lang];
   return `<br><br><div class="quote-meta" style="color:#888;font-size:12px">${head}</div><blockquote style="margin:8px 0 0 0;padding-left:12px;border-left:2px solid #c7c7cc;color:#555">${body}</blockquote>`;
 }
 

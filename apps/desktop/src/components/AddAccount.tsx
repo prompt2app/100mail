@@ -7,6 +7,15 @@ import { Icon } from "./Icon";
 import { AuthCodeWizard } from "./AuthCodeWizard";
 import { ProviderIcon, type ProviderKind } from "./ProviderIcon";
 import "../styles/auth-wizard.css";
+import { hasTranslation } from "../i18n";
+
+/** 服务商名称和授权码说明跟界面语言走（字典里没有的服务商用后端给的中文原文）。 */
+function providerText(t: (k: import("../i18n").TranslationKey) => string, p: { id: string; name: string; authHint: string }) {
+  const id = p.id.replace(/-/g, "_");
+  const nk = `providerName_${id}`;
+  const hk = `providerHint_${id}`;
+  return { name: hasTranslation(nk) ? t(nk) : p.name, hint: hasTranslation(hk) ? t(hk) : p.authHint };
+}
 
 interface Props {
   onClose: () => void;
@@ -280,7 +289,7 @@ function ManualAddAccount({ onClose, onDone, onError }: Props) {
               {detecting && <span className="faint small">…</span>}
               {!detecting && preset && (
                 <span className="provider-badge">
-                  <Icon name="check" size={12} strokeWidth={2.6} /> {t("providerDetected", { p: preset.name })}
+                  <Icon name="check" size={12} strokeWidth={2.6} /> {t("providerDetected", { p: providerText(t, preset).name })}
                 </span>
               )}
               {!detecting && isEmail(email) && !preset && <span className="faint small">{t("providerUnknown")}</span>}
@@ -291,7 +300,7 @@ function ManualAddAccount({ onClose, onDone, onError }: Props) {
                 <div className="auth-title">
                   <Icon name="keyboard" size={14} /> {t("authCodeTitle")}
                 </div>
-                <p>{preset.authHint}</p>
+                <p>{providerText(t, preset).hint}</p>
                 <p className="faint small">{t("authCodeHelp")}</p>
                 {preset.helpUrl && (
                   <button className="link-btn" onClick={() => openLink(preset.helpUrl!)}>
@@ -309,7 +318,7 @@ function ManualAddAccount({ onClose, onDone, onError }: Props) {
                 <option value="">{t("pickProvider")}</option>
                 {presets.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}
+                    {providerText(t, p).name}
                   </option>
                 ))}
               </select>
@@ -358,7 +367,7 @@ function ManualAddAccount({ onClose, onDone, onError }: Props) {
             </label>
             {preset?.helpUrl && (
               <p className="faint small">
-                {preset.authHint}{" "}
+                {providerText(t, preset).hint}{" "}
                 <button className="link-btn" onClick={() => openLink(preset.helpUrl!)}>
                   {t("openHelpPage")}
                 </button>

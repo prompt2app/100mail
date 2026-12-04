@@ -111,40 +111,27 @@ struct AuthWindowPayload {
     state: &'static str,
 }
 
-/// 注入脚本里的界面文案（中 / 英）。
+/// 注入脚本里的界面文案（文案在 locales/menu.*.json 的 auth.*，跟界面语言走）。
 fn texts(lang: &str, p: &AuthProvider) -> serde_json::Value {
-    if lang == "en" {
-        json!({
-            "brand": "100mail · Get authorization code",
-            "steps": ["Log in", "Enable service", "Generate code"],
-            "loginHint": format!("Scan with the QQ app or sign in to {}", p.name_en),
-            "serviceHint": "Turn on IMAP/SMTP under Service, then verify with your phone",
-            "codeHint": "Click “Generate code”; after verification the code returns to 100mail automatically",
-            "manualPath": p.manual_en,
-            "noSettings": "Settings entry not found. Click Settings at the bottom left.",
-            "goSettings": "Settings",
-            "found": "Code found, returning to 100mail…",
-            "noBridge": "Code found but can't be sent back: copy it, then close this window",
-            "sendFail": "Could not send the code back: copy it, then close this window",
-        })
-    } else {
-        json!({
-            "brand": "百邮 · 获取授权码",
-            "steps": ["登录", "开启服务", "生成授权码"],
-            "loginHint": format!("请用手机 QQ 扫码，或使用账号登录{}", p.name),
-            "serviceHint": "在「开启服务」里打开 IMAP/SMTP 服务，按提示用手机验证",
-            "codeHint": "点「生成授权码」，完成验证后授权码会自动回到百邮",
-            "manualPath": p.manual_zh,
-            "noSettings": "没找到设置入口：请点左下角 设置 → 账号与安全",
-            "goSettings": "去设置",
-            "found": "已识别授权码，正在回到百邮…",
-            "noBridge": "识别到授权码，但无法回传：复制授权码后关闭此窗口即可",
-            "sendFail": "回传失败：复制授权码后关闭此窗口即可",
-        })
-    }
+    let tx = |k: &str| crate::menu::text(lang, k);
+    // 服务商名和网页版里的菜单路径：中文界面用中文，其他语言用英文说明
+    let (name, manual) = if lang == "zh" { (p.name, p.manual_zh) } else { (p.name_en, p.manual_en) };
+    json!({
+        "brand": tx("auth.brand"),
+        "steps": [tx("auth.step1"), tx("auth.step2"), tx("auth.step3")],
+        "loginHint": crate::menu::text_with(lang, "auth.login-hint", &[("name", name)]),
+        "serviceHint": tx("auth.service-hint"),
+        "codeHint": tx("auth.code-hint"),
+        "manualPath": manual,
+        "noSettings": tx("auth.no-settings"),
+        "goSettings": tx("auth.go-settings"),
+        "found": tx("auth.found"),
+        "noBridge": tx("auth.no-bridge"),
+        "sendFail": tx("auth.send-fail"),
+    })
 }
 
-/// 打开内嵌登录窗口（已存在则先关掉）。`provider` 为 qq / 163 / 126，`lang` 为 zh / en。
+/// 打开内嵌登录窗口（已存在则先关掉）。`provider` 为 qq / 163 / 126，`lang` 为 zh / en / ja / ko。
 pub fn open(app: &AppHandle, provider_id: &str, lang: &str) -> Result<(), String> {
     let p = provider(provider_id).ok_or_else(|| format!("不支持的邮箱服务商：{provider_id}"))?;
     // 先换代数再关旧窗口：旧窗口的 Destroyed 到达时代数已不匹配，不会发出 closed。
@@ -157,11 +144,7 @@ pub fn open(app: &AppHandle, provider_id: &str, lang: &str) -> Result<(), String
     let url: Url = p.login_url.parse().map_err(|e| format!("登录地址无效：{e}"))?;
     let config = json!({ "t": texts(lang, p) });
     let script = INJECT_TEMPLATE.replace("__AUTH_CONFIG__", &config.to_string());
-    let title = if lang == "en" {
-        format!("{} · Get authorization code", p.name_en)
-    } else {
-        format!("{} · 获取授权码", p.name)
-    };
+    let title = crate::menu::text_with(lang, "auth.title", &[("name", if lang == "zh" { p.name } else { p.name_en })]);
     let window = WebviewWindowBuilder::new(app, AUTH_LABEL, WebviewUrl::External(url))
         .title(title)
         .inner_size(1000.0, 720.0)

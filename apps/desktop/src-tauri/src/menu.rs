@@ -28,6 +28,11 @@ use crate::commands::AppState;
 
 const LOCALE_ZH: &str = include_str!("../locales/menu.zh.json");
 const LOCALE_EN: &str = include_str!("../locales/menu.en.json");
+const LOCALE_JA: &str = include_str!("../locales/menu.ja.json");
+const LOCALE_KO: &str = include_str!("../locales/menu.ko.json");
+
+/// 支持的界面语言（与前端 src/i18n.ts 的 Lang 一致）。
+pub const LANGS: &[&str] = &["zh", "en", "ja", "ko"];
 
 // 仓库外链：检查更新 / 百邮帮助 / 反馈问题都从 REPO_URL 派生。改仓库地址只改这一处。
 // 【待确认】当前仍是占位地址 prompt2app/100mail，正式仓库地址确定后替换 REPO_URL。
@@ -100,24 +105,56 @@ fn parse_locale(src: &str) -> Table {
         .collect()
 }
 
-fn tables() -> &'static (Table, Table) {
-    static TABLES: OnceLock<(Table, Table)> = OnceLock::new();
-    TABLES.get_or_init(|| (parse_locale(LOCALE_ZH), parse_locale(LOCALE_EN)))
+fn tables() -> &'static HashMap<&'static str, Table> {
+    static TABLES: OnceLock<HashMap<&'static str, Table>> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        HashMap::from([
+            ("zh", parse_locale(LOCALE_ZH)),
+            ("en", parse_locale(LOCALE_EN)),
+            ("ja", parse_locale(LOCALE_JA)),
+            ("ko", parse_locale(LOCALE_KO)),
+        ])
+    })
 }
 
-/// 取文案：按语言查；缺 key 回退英文；英文也没有则原样返回 key。
+/// 取文案：按语言查（未知语言按中文）；缺 key 回退英文；英文也没有则原样返回 key。
 pub fn text(lang: &str, key: &str) -> String {
-    let (zh, en) = tables();
-    let primary = if lang == "en" { en } else { zh };
+    let t = tables();
+    let en = &t["en"];
+    let primary = t.get(lang).unwrap_or(&t["zh"]);
     primary.get(key).or_else(|| en.get(key)).cloned().unwrap_or_else(|| key.to_string())
 }
 
-/// 语言标签归一为 `zh` / `en`：zh* → zh，其他 → en（第 14 节）。
+/// 取文案并替换 `{name}` 这类占位符。
+pub fn text_with(lang: &str, key: &str, vars: &[(&str, &str)]) -> String {
+    let mut s = text(lang, key);
+    for (k, v) in vars {
+        s = s.replace(&format!("{{{k}}}"), v);
+    }
+    s
+}
+
+/// 语言标签归一为 `zh` / `ja` / `ko` / `en`：zh* → zh，ja* → ja，ko* → ko，其他 → en（第 14 节）。
 pub fn lang_of_tag(tag: &str) -> &'static str {
-    if tag.trim().to_ascii_lowercase().starts_with("zh") {
+    let t = tag.trim().to_ascii_lowercase();
+    if t.starts_with("zh") {
         "zh"
+    } else if t.starts_with("ja") {
+        "ja"
+    } else if t.starts_with("ko") {
+        "ko"
     } else {
         "en"
+    }
+}
+
+/// 当前界面语言（菜单状态里记的，跟设置走）。还没初始化时按系统语言。
+pub fn current_lang(app: &AppHandle<Wry>) -> String {
+    let l = app.state::<MenuState>().lang.lock().map(|g| g.clone()).unwrap_or_default();
+    if l.is_empty() {
+        system_language()
+    } else {
+        l
     }
 }
 
@@ -602,18 +639,43 @@ mod tests {
     }
 
     #[test]
-    fn zh_and_en_locale_keys_match() {
+    fn all_locale_keys_match() {
         let zh = keys(LOCALE_ZH);
-        let en = keys(LOCALE_EN);
-        let only_zh: Vec<_> = zh.difference(&en).collect();
-        let only_en: Vec<_> = en.difference(&zh).collect();
-        assert!(only_zh.is_empty(), "只在 zh 里的 key: {only_zh:?}");
-        assert!(only_en.is_empty(), "只在 en 里的 key: {only_en:?}");
+        for (name, src) in [("en", LOCALE_EN), ("ja", LOCALE_JA), ("ko", LOCALE_KO)] {
+            let other = keys(src);
+            let missing: Vec<_> = zh.difference(&other).collect();
+            let extra: Vec<_> = other.difference(&zh).collect();
+            assert!(missing.is_empty(), "{name} 缺 key: {missing:?}");
+            assert!(extra.is_empty(), "{name} 多出 key: {extra:?}");
+        }
+    }
+
+    #[test]
+    fn placeholders_match_across_locales() {
+        let re = |s: &str| -> BTreeSet<String> {
+            let mut out = BTreeSet::new();
+            let mut rest = s;
+            while let Some(a) = rest.find('{') {
+                if let Some(b) = rest[a..].find('}') {
+                    out.insert(rest[a..a + b + 1].to_string());
+                    rest = &rest[a + b + 1..];
+                } else {
+                    break;
+                }
+            }
+            out
+        };
+        let zh = parse_locale(LOCALE_ZH);
+        for (name, src) in [("en", LOCALE_EN), ("ja", LOCALE_JA), ("ko", LOCALE_KO)] {
+            for (k, v) in parse_locale(src) {
+                assert_eq!(re(&v), re(&zh[&k]), "{name} 的 {k} 占位符和中文不一致");
+            }
+        }
     }
 
     #[test]
     fn locale_values_are_non_empty() {
-        for src in [LOCALE_ZH, LOCALE_EN] {
+        for src in [LOCALE_ZH, LOCALE_EN, LOCALE_JA, LOCALE_KO] {
             for (k, v) in parse_locale(src) {
                 assert!(!v.trim().is_empty(), "空文案: {k}");
             }
@@ -653,7 +715,9 @@ mod tests {
         assert_eq!(lang_of_tag("zh-Hans-CN"), "zh");
         assert_eq!(lang_of_tag("zh_CN.UTF-8"), "zh");
         assert_eq!(lang_of_tag("en-US"), "en");
-        assert_eq!(lang_of_tag("ja-JP"), "en");
+        assert_eq!(lang_of_tag("ja-JP"), "ja");
+        assert_eq!(lang_of_tag("ko-KR"), "ko");
+        assert_eq!(lang_of_tag("fr-FR"), "en");
         assert_eq!(lang_of_tag(""), "en");
     }
 

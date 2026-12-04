@@ -12,7 +12,6 @@
   "app.show-all": "显示所有",
   "app.command-center": "指令中心",
   "app.quit": "退出百邮",
-
   "file.name": "文件",
   "file.compose": "新邮件",
   "file.sync": "立即同步",
@@ -22,7 +21,6 @@
   "file.export-eml": "存为 .eml",
   "file.export-pdf": "存为 PDF",
   "file.export-html": "存为 HTML",
-
   "edit.name": "编辑",
   "edit.undo": "撤销",
   "edit.redo": "重做",
@@ -31,7 +29,6 @@
   "edit.paste": "粘贴",
   "edit.select-all": "全选",
   "edit.find": "查找",
-
   "view.name": "查看",
   "view.toggle-theme": "切换深色 / 浅色",
   "view.unread-only": "只看未读",
@@ -40,7 +37,6 @@
   "view.zoom-out": "缩小",
   "view.zoom-reset": "实际大小",
   "view.toggle-sidebar": "显示 / 隐藏侧栏",
-
   "mailbox.name": "邮箱",
   "mailbox.inbox": "收件箱",
   "mailbox.pinned": "置顶",
@@ -51,7 +47,6 @@
   "mailbox.spam": "垃圾邮件",
   "mailbox.trash": "废纸篓",
   "mailbox.archive-by-date": "按日期归档…",
-
   "message.name": "信息",
   "message.reply": "回复（R）",
   "message.reply-all": "全部回复（A）",
@@ -67,17 +62,14 @@
   "message.block-domain": "屏蔽整个域名…",
   "message.mark-spam": "标记为垃圾邮件",
   "message.move-to": "移动到…",
-
   "window.name": "窗口",
   "window.minimize": "最小化",
   "window.zoom": "缩放",
   "window.bring-all": "前置全部窗口",
-
   "help.name": "帮助",
   "help.shortcuts": "键盘快捷键",
   "help.help": "百邮帮助",
   "help.feedback": "反馈问题",
-
   "diag.title": "百邮诊断信息",
   "diag.version": "版本",
   "diag.system": "系统",
@@ -90,5 +82,27 @@
   "diag.last-sync": "上次同步",
   "diag.never": "从未",
   "diag.last-error": "最近错误",
-  "diag.note": "不含邮件内容与密码"
+  "diag.note": "不含邮件内容与密码",
+  "notify.title": "百邮 · 新邮件",
+  "notify.more": "另外 {n} 封新邮件",
+  "tray.open": "打开百邮",
+  "tray.compose": "写邮件",
+  "tray.sync": "立即收取",
+  "tray.settings": "设置…",
+  "tray.quit": "退出百邮",
+  "auth.brand": "百邮 · 获取授权码",
+  "auth.step1": "登录",
+  "auth.step2": "开启服务",
+  "auth.step3": "生成授权码",
+  "auth.login-hint": "请用手机 QQ 扫码，或使用账号登录{name}",
+  "auth.service-hint": "在「开启服务」里打开 IMAP/SMTP 服务，按提示用手机验证",
+  "auth.code-hint": "点「生成授权码」，完成验证后授权码会自动回到百邮",
+  "auth.no-settings": "没找到设置入口：请点左下角 设置 → 账号与安全",
+  "auth.go-settings": "去设置",
+  "auth.found": "已识别授权码，正在回到百邮…",
+  "auth.no-bridge": "识别到授权码，但无法回传：复制授权码后关闭此窗口即可",
+  "auth.send-fail": "回传失败：复制授权码后关闭此窗口即可",
+  "auth.title": "{name} · 获取授权码",
+  "notify.unknown-sender": "未知发件人",
+  "notify.no-subject": "（无主题）"
 }
