@@ -29,6 +29,10 @@
 
 **关键词**：邮件客户端 · 邮箱客户端 · macOS 邮件 · IMAP · SMTP · QQ 邮箱 · 163 邮箱 · 腾讯企业邮 · Gmail · 统一收件箱 · 本地优先 · 开源 · Tauri · Rust · React · AI 命令行 · email client · mail app · open source
 
+> ✨ 本项目通过 **[Prompt2App](https://prompt2app.dev)** 在线生成：一句话描述想要的软件，AI 自动写出完整工程并打包。想要类似的软件？[一句话生成一个 →](https://prompt2app.dev/create)
+> <br/>
+> Generated online with **[Prompt2App](https://prompt2app.dev)** — describe the app you want in one sentence and AI builds it.
+
 ## 功能
 
 **收信快、不漏信**
