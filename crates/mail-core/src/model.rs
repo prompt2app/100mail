@@ -303,6 +303,16 @@ pub enum UiScale {
     Large,
 }
 
+/// 回复 / 回复全部 / 转发 默认打开方式（用户 12-05）：小窗 / 小窗放大 / 独立写信窗口。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReplyView {
+    #[default]
+    Quick,
+    Expanded,
+    Window,
+}
+
 /// 黑名单拦截动作（第二轮）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -478,6 +488,8 @@ pub struct Settings {
     pub block_action: BlockAction,
     /// 显示发件人图标（round2 §15，默认开；关闭后界面不请求任何发件人网站）。
     pub show_sender_icons: bool,
+    /// 回复邮件默认打开方式（默认小窗）。
+    pub reply_view: ReplyView,
 }
 
 impl Default for Settings {
@@ -494,6 +506,7 @@ impl Default for Settings {
             ui_scale: UiScale::Standard,
             block_action: BlockAction::Trash,
             show_sender_icons: true,
+            reply_view: ReplyView::Quick,
         }
     }
 }

@@ -246,6 +246,8 @@ export interface Settings {
   blockAction: BlockAction;
   /** 显示发件人图标（第三轮 §15，默认 true） */
   showSenderIcons: boolean;
+  /** 回复 / 回复全部 / 转发 默认打开方式：小窗 / 小窗放大 / 写信窗口（默认小窗） */
+  replyView: "quick" | "expanded" | "window";
 }
 
 // ---- 事件载荷 ----

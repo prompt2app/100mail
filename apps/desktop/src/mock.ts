@@ -296,6 +296,7 @@ const DEFAULT_MOCK_SETTINGS: Settings = {
   uiScale: "standard",
   blockAction: "trash",
   showSenderIcons: true,
+  replyView: "quick",
 };
 /** 浏览器下没有 Rust 端的 kv 存储，设置（主题、界面大小等）存 localStorage，刷新后保持 */
 function loadMockSettings(): Settings {

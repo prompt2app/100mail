@@ -308,6 +308,17 @@ function GeneralTab({ settings, onChange }: { settings: Settings; onChange: (s: 
           }}
         />
       </Row>
+      <Row label={t("replyViewLabel")} hint={t("replyViewHint")}>
+        <Seg
+          value={settings.replyView ?? "quick"}
+          options={[
+            { v: "quick", label: t("replyViewQuick") },
+            { v: "expanded", label: t("replyViewExpanded") },
+            { v: "window", label: t("replyViewWindow") },
+          ]}
+          onChange={(v) => set("replyView", v as Settings["replyView"])}
+        />
+      </Row>
       <Row label={t("senderIconsLabel")} hint={t("senderIconsHint")}>
         <Toggle on={settings.showSenderIcons} onChange={(v) => set("showSenderIcons", v)} />
       </Row>

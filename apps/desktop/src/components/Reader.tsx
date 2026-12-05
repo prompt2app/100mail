@@ -322,6 +322,7 @@ export function Reader({ summary, thread, loading, error, accounts, folders, rem
           onClose={quickCtl.close}
           onSend={quickCtl.send}
           onPopOut={quickCtl.popOut}
+          initialFull={quickCtl.expanded}
         />
       )}
     </section>

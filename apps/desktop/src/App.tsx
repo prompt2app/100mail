@@ -89,6 +89,7 @@ const DEFAULT_SETTINGS: Settings = {
   uiScale: "standard",
   blockAction: "trash",
   showSenderIcons: true,
+  replyView: "quick",
 };
 
 /** 界面大小对应的缩放系数（标准档即第 9 节尺寸表；小 ×0.92、大 ×1.12），与 global.css 的 --ui-scale 一致 */
@@ -973,7 +974,19 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
       window.dispatchEvent(new Event(QUICK_FOCUS_EVENT));
       return;
     }
-    setQuick({ key: ++quickKeySeq.current, seed: seedReply(kind, m) });
+    const seed = seedReply(kind, m);
+    // 设置 → 回复邮件默认打开方式 = 写信窗口：直接打开完整写信窗口（与小窗「弹出」得到的一样）
+    if (settings?.replyView === "window") {
+      setCompose({
+        mode: kind === "forward" ? "forward" : "reply",
+        draft: quickDraft(seed),
+        bodyHtml: quickHtml(seed),
+        prebuilt: true,
+        forwardedAttachments: seed.forwardedAttachments,
+      });
+      return;
+    }
+    setQuick({ key: ++quickKeySeq.current, seed });
   };
 
   /** 保存小窗草稿：新回复没写内容不存；编辑已有草稿即使清空也保存 */
@@ -1103,6 +1116,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     close: closeQuick,
     send: () => void sendQuickNow(),
     popOut: popOutQuick,
+    expanded: settings?.replyView === "expanded",
   };
 
   // ---------------- 阅读区动作 ----------------

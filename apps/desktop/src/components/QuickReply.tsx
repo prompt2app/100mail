@@ -44,6 +44,8 @@ export interface QuickCtl {
   send: () => void;
   /** 弹出到独立写信窗口（现有 Compose），带上已写内容 */
   popOut: () => void;
+  /** 打开时直接放大（设置 → 回复邮件默认打开方式 = 放大） */
+  expanded: boolean;
 }
 
 /** 再次回复 / 快捷键 r a f 时，小窗已经打开：只把焦点放回正文 */
@@ -101,13 +103,14 @@ interface Props {
   onClose: () => void;
   onSend: () => void;
   onPopOut: () => void;
+  initialFull?: boolean;
 }
 
-export function QuickReply({ seed, accounts, handle, onClose, onSend, onPopOut }: Props) {
+export function QuickReply({ seed, accounts, handle, onClose, onSend, onPopOut, initialFull }: Props) {
   const { t } = useT();
   const toast = useToast();
   const [q, setQ] = useState<QuickState>(seed);
-  const [full, setFull] = useState(false);
+  const [full, setFull] = useState(!!initialFull);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
 
   // 每次渲染都把最新内容交给 App（关闭、发送、弹出、切换会话时读取）
