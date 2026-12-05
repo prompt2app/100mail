@@ -26,6 +26,8 @@ export function BlocklistTab({ accounts, settings, onSettings, onRefreshLists, o
   const [importText, setImportText] = useState("");
   const [importResult, setImportResult] = useState<BlockImportResult | null>(null);
   const [pendingAction, setPendingAction] = useState<BlockAction | null>(null);
+  // 「已拦截」默认收起，屏蔽列表能多显示几条；点标题再展开
+  const [logOpen, setLogOpen] = useState(false);
 
   const accName = (id?: string) => (id ? accounts.find((a) => a.id === id)?.displayName ?? t("accountGone") : t("allAccounts"));
 
@@ -228,11 +230,17 @@ export function BlocklistTab({ accounts, settings, onSettings, onRefreshLists, o
         </div>
       </div>
 
-      <div className="bl-section">
-        <div className="bl-head">
-          <div className="bl-title">{t("blockedRecent")}</div>
+      <div className={`bl-section bl-log-section${logOpen ? " open" : ""}`}>
+        <button type="button" className="bl-head bl-toggle" aria-expanded={logOpen} onClick={() => setLogOpen((v) => !v)}>
+          <span className="bl-chev" aria-hidden="true">
+            <Icon name="chevronDown" size={12} strokeWidth={2} />
+          </span>
+          <span className="bl-title">{t("blockedRecent")}</span>
           <span className="bl-count">{log.length || ""}</span>
-        </div>
+          <span className="grow" />
+          <span className="bl-hint">{logOpen ? t("blockLogHide") : t("blockLogShow")}</span>
+        </button>
+        {logOpen && (
         <div className="bl-list">
           {log.length === 0 && <div className="bl-empty">{t("noBlockLog")}</div>}
           {log.map((e) => (
@@ -255,7 +263,8 @@ export function BlocklistTab({ accounts, settings, onSettings, onRefreshLists, o
             </div>
           ))}
         </div>
-        <p className="bl-footnote">{t("blockFooterNote")}</p>
+        )}
+        {logOpen && <p className="bl-footnote">{t("blockFooterNote")}</p>}
       </div>
     </div>
   );

@@ -395,6 +395,8 @@ export const ja: Record<TranslationKey, string> = {
   blockTitle: "差出人をブロック",
   blockWholeDomain: "ドメイン全体をブロック",
   blockedRecent: "ブロック済み（最新 100 件）",
+  blockLogShow: "表示",
+  blockLogHide: "非表示",
   blockedToast: "ブロックリストで {n} 件のメールを停止しました",
   chooserHint: "メールの種類を選択すると、100mail が認証の手順をご案内します。",
   delete: "削除",

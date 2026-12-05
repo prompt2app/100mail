@@ -395,6 +395,8 @@ export const ko: Record<TranslationKey, string> = {
   blockTitle: "발신자 차단",
   blockWholeDomain: "도메인 전체 차단",
   blockedRecent: "차단 기록 (최근 100건)",
+  blockLogShow: "펼치기",
+  blockLogHide: "접기",
   blockedToast: "메일 {n}통을 차단했습니다",
   chooserHint: "메일 유형을 선택하면 100mail이 인증 과정을 안내합니다.",
   delete: "삭제",

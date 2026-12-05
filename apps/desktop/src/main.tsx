@@ -19,6 +19,7 @@ import "./styles/r10-rules.css";
 import "./styles/r11-fixes.css";
 import "./styles/r12-list.css";
 import "./styles/r13-windows.css";
+import "./styles/r38-blocklist.css";
 
 // Windows：样式微调（字体、无红绿灯留白）和 Ctrl 快捷键
 if (IS_WIN) document.documentElement.classList.add("platform-win");
