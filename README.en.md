@@ -4,7 +4,7 @@
 
 <h1 align="center">100mail (百邮)</h1>
 
-<p align="center"><a href="README.md">中文</a> · <b>English</b> · <a href="README.ja.md">日本語</a></p>
+<p align="center"><a href="README.md">中文</a> · <b>English</b> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></p>
 
 <p align="center">
   Open-source, local-first email client for Mac / Windows · Unified inbox · Near-instant mail sync · Blocklist and inbox rules · Command line for AI
@@ -47,10 +47,10 @@
 - **Conversation view**: replies are grouped into threads using Message-ID, In-Reply-To and References. A conversation with unread messages shows the whole row as unread.
 - **Quick reply**: reply at the bottom of the reading pane without opening a compose window.
 - **Context menu**: pin, archive, mark as read/unread, move to folder, star, block sender.
-- **Spam**: marking a message as spam asks for confirmation. Messages in Spam or Trash can be moved back to the inbox with one click.
+- **Spam**: marking a message as spam asks for confirmation. Messages in Junk or Trash can be moved back to the inbox with one click.
 
 **Filters and rules**
-- **Blocklist**: block senders by email address or entire domain, globally or per account. Blocked messages do not reach the inbox, trigger no notifications and are not counted as unread. Depending on your settings, they are moved to Trash / Spam or deleted permanently. Block records are kept, false positives can be restored with one click, and bulk import is supported.
+- **Blocklist**: block senders by email address or entire domain, globally or per account. Blocked messages do not reach the inbox, trigger no notifications and are not counted as unread. Depending on your settings, they are moved to Trash / Junk or deleted permanently. Block records are kept, false positives can be restored with one click, and bulk import is supported.
 - **Inbox rules**: automatically move new messages to a folder, archive them, mark them as read or move them to Trash, based on sender address, sender domain or subject keywords. Rules can be created quickly from any message.
 
 **Composing and sending**
@@ -64,7 +64,7 @@
 
 **Accounts**
 - **One-click authorization**: Gmail uses Google's official OAuth2 (PKCE). For QQ Mail, a "quick authorization code" wizard automatically detects the authorization code on your clipboard.
-- **Account pausing**: temporarily stop syncing an account without deleting it.
+- **Disabling accounts**: stop fetching mail for an account without deleting it.
 - **Authorization codes are stored only in the system keychain** (macOS Keychain / Windows Credential Manager), never in the database or logs.
 
 **Interface**
@@ -97,7 +97,7 @@ Download the installer for your platform from [Releases](https://github.com/prom
 - **Gmail**: One-click authorization (OAuth2) is recommended. It requires a Google Client ID configured as described below; if none is configured, the add-account page shows instructions. If you prefer not to configure one, you can use the older method: turn on 2-Step Verification for your Google account → create an app password on the "App passwords" page → enable IMAP access under Gmail settings → "Forwarding and POP/IMAP", then sign in with the password method when adding the account.
 - **QQ Mail**: When adding an account, choose QQ Mail. A step-by-step wizard opens the settings page so you can generate an authorization code. After you copy it, return to 100mail. It automatically detects the code on your clipboard and tests the connection.
 
-Other providers (Tencent Exmail, Alibaba Exmail, Sina, Outlook, iCloud, Yahoo, Foxmail, etc.) also require authorization codes. See the instructions and links on the add-account page for the exact steps. If automatic detection fails, expand "Enter server settings manually" and enter the IMAP/SMTP addresses and ports.
+Other providers (Tencent Exmail, Alibaba Exmail, Sina, Outlook, iCloud, Yahoo, Foxmail, etc.) also require authorization codes. See the instructions and links on the add-account page for the exact steps. If automatic detection fails, expand "Enter server details manually" and enter the IMAP/SMTP addresses and ports.
 
 ## Configuring a Google Client ID
 
@@ -182,7 +182,7 @@ crates/mail-cli/         Command-line tool 100mail (lets AI agents view and send
 - The attachment cache directory is cleaned up when you open an attachment if it is more than one day old. Otherwise it is not cleaned automatically.
 - If there is no local archive folder, archiving first needs to contact the server to create one, so the first archive takes a few extra seconds.
 - The Windows version is a preview: the installer is not signed; the taskbar unread count uses overlay icons (1–9, 9+); only an x64 installer is available. The macOS version is Apple silicon only.
-- The blocklist matches the From, Sender and Reply-To addresses, so it may block legitimate reply addresses by mistake. Wrongly blocked messages can be restored on the Blocklist page in Settings.
+- The blocklist matches the From, Sender and Reply-To addresses, so it may block legitimate reply addresses by mistake. Wrongly blocked messages can be restored on the Blocked tab in Settings.
 
 ## License
 
