@@ -4,6 +4,8 @@
 
 <h1 align="center">百邮 100mail</h1>
 
+<p align="center"><b>中文</b> · <a href="README.en.md">English</a> · <a href="README.ja.md">日本語</a></p>
+
 <p align="center">
   开源、本地优先的 Mac / Windows 邮件客户端 · 统一收件箱 · 秒级收信 · 黑名单与收件规则 · 给 AI 用的命令行
 </p>
@@ -72,7 +74,7 @@
 **界面**
 - 浅色 / 深色（中性炭灰）一键切换，跟随系统；小 / 标准 / 大三档界面大小。
 - 完整的 macOS 菜单栏（Windows 用 Ctrl 组合键）、⌘K / Ctrl+K 指令中心、可自定义的单键快捷键（`j/k` 移动、`e` 归档、`r` 回复、`c` 写信、`/` 搜索……）。
-- 发件人网站图标作头像（可关闭）；中文 / 英文界面。
+- 发件人网站图标作头像（可关闭）；中文 / 英文 / 日文 / 韩文界面，首次打开跟随系统语言。
 
 **给 AI 用的命令行**
 - 自带命令行工具 `100mail`（设置 → AI 智能体 中安装并选择可访问的账号），供 Claude Code、Codex 等 AI 智能体和终端查看、搜索、发送邮件：`accounts`、`list`、`search`、`show`、`send`、`reply`、`archive`、`mark-read`、`sync` 等。默认关闭，开启后只能访问你勾选的账号。
