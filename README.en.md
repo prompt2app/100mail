@@ -18,10 +18,10 @@
 </p>
 
 <p align="center">
-  <img src="screenshots/light.png" width="860" alt="100mail light mode">
+  <img src="screenshots/light.en.png" width="860" alt="100mail light mode">
 </p>
 <p align="center">
-  <img src="screenshots/dark.png" width="860" alt="100mail dark mode">
+  <img src="screenshots/dark.en.png" width="860" alt="100mail dark mode">
 </p>
 <p align="center"><sub>Screenshots use built-in demo data; names and email addresses are fictional.</sub></p>
 

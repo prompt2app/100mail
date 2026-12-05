@@ -18,10 +18,10 @@
 </p>
 
 <p align="center">
-  <img src="screenshots/light.png" width="860" alt="100mail 라이트 모드">
+  <img src="screenshots/light.ko.png" width="860" alt="100mail 라이트 모드">
 </p>
 <p align="center">
-  <img src="screenshots/dark.png" width="860" alt="100mail 다크 모드">
+  <img src="screenshots/dark.ko.png" width="860" alt="100mail 다크 모드">
 </p>
 <p align="center"><sub>스크린샷은 내장 데모 데이터를 사용합니다. 등장하는 이름과 이메일 주소는 모두 가상입니다.</sub></p>
 

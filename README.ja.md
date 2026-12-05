@@ -18,10 +18,10 @@
 </p>
 
 <p align="center">
-  <img src="screenshots/light.png" width="860" alt="100mail ライトテーマの画面">
+  <img src="screenshots/light.ja.png" width="860" alt="100mail ライトテーマの画面">
 </p>
 <p align="center">
-  <img src="screenshots/dark.png" width="860" alt="100mail ダークテーマの画面">
+  <img src="screenshots/dark.ja.png" width="860" alt="100mail ダークテーマの画面">
 </p>
 <p align="center"><sub>スクリーンショットは内蔵のデモデータを使用しています。登場する人名とメールアドレスはすべて架空のものです。</sub></p>
 
