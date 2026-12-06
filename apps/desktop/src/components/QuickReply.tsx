@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MutableRefObject 
 import type { Account, Address, Attachment, Draft, Id } from "../types";
 import { useT, useToast } from "../context";
 import { pickFiles } from "../api";
+import { pressClick } from "../click";
 import { escapeHtml, parseAddressInput } from "../utils";
 import { Icon } from "./Icon";
 import { tipAttrs } from "./Tooltip";
@@ -62,9 +63,28 @@ export function quickDraft(q: QuickState): Draft {
   return { ...q.base, id: q.draftId, html: quickHtml(q), text: q.text };
 }
 
-/** 有可保存的内容：正文、收件人、抄送或附件任一不为空 */
+/** 有可保存的内容：正文或附件任一不为空。
+ *  收件人、引用是回复/转发时自动填的，不算内容——否则点一下就关掉也会留下一封空草稿。 */
 export function hasQuickContent(q: QuickState): boolean {
-  return q.text.trim() !== "" || q.base.to.length > 0 || q.base.cc.length > 0 || q.base.attachments.length > 0;
+  return q.text.trim() !== "" || q.base.attachments.length > 0;
+}
+
+const addressKey = (list: Address[]) => list.map((a) => `${a.name ?? ""}<${a.email}>`).join("\u0000");
+const attachKey = (list: Draft["attachments"]) => list.map((a) => a.path).join("\u0000");
+
+/** 编辑已有草稿时，内容和打开时一样：关闭不必再存一次。
+ *  否则打开草稿看一眼再关掉，就会在服务器草稿箱里多出一份副本。 */
+export function quickUnchanged(q: QuickState, seed: QuickState): boolean {
+  return (
+    q.text === seed.text &&
+    q.tail === seed.tail &&
+    q.base.accountId === seed.base.accountId &&
+    q.base.subject === seed.base.subject &&
+    addressKey(q.base.to) === addressKey(seed.base.to) &&
+    addressKey(q.base.cc) === addressKey(seed.base.cc) &&
+    addressKey(q.base.bcc) === addressKey(seed.base.bcc) &&
+    attachKey(q.base.attachments) === attachKey(seed.base.attachments)
+  );
 }
 
 /** 把已存草稿的 HTML 拆成「用户文字」和「签名与引用」：编辑时只改文字部分，引用与签名原样保留。 */
@@ -112,6 +132,10 @@ export function QuickReply({ seed, accounts, handle, onClose, onSend, onPopOut, 
   const [q, setQ] = useState<QuickState>(seed);
   const [full, setFull] = useState(!!initialFull);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
+  // 发送、关闭等按钮按下即触发：输入法会扣住松开事件，等 click 要点两次（见 click.ts）
+  const sendClick = pressClick(onSend);
+  const closeClick = pressClick(onClose);
+  const popOutClick = pressClick(onPopOut);
 
   // 每次渲染都把最新内容交给 App（关闭、发送、弹出、切换会话时读取）
   handle.current = () => q;
@@ -175,6 +199,21 @@ export function QuickReply({ seed, accounts, handle, onClose, onSend, onPopOut, 
   const subject = q.base.subject || t("noSubject");
   const canSend = q.text.trim() !== "" || q.base.attachments.length > 0;
 
+  // 编辑草稿时主题也要能改：回复/转发沿用原主题，不给输入框
+  const subjectRow =
+    q.kind === "draft" ? (
+      <div className="qr-to">
+        <span className="qr-label">{t("subject")}</span>
+        <input
+          className="qr-to-input"
+          value={q.base.subject}
+          aria-label={t("subject")}
+          placeholder={t("subjectPlaceholder")}
+          onChange={(e) => patchBase({ subject: e.target.value })}
+        />
+      </div>
+    ) : null;
+
   const recipRows = (
     <>
       <RecipRow label={t("qrToLabel")} list={q.base.to} onChange={(v) => patchBase({ to: v })} />
@@ -229,7 +268,7 @@ export function QuickReply({ seed, accounts, handle, onClose, onSend, onPopOut, 
           </select>
           <Icon name="chevronDown" size={11} />
         </label>
-        <button className="qr-send" onClick={onSend} disabled={!canSend} {...tipAttrs(t("send"), "⌘↵")}>
+        <button className="qr-send" {...sendClick} disabled={!canSend} {...tipAttrs(t("send"), "⌘↵")}>
           <Icon name="send" size={15} />
         </button>
       </div>
@@ -244,19 +283,22 @@ export function QuickReply({ seed, accounts, handle, onClose, onSend, onPopOut, 
             {subject}
           </span>
           <div className="qr-head-btns">
-            <button className="qr-icon-btn" onClick={() => setFull(true)} {...tipAttrs(t("qrExpand"))}>
+            <button className="qr-icon-btn" {...pressClick(() => setFull(true))} {...tipAttrs(t("qrExpand"))}>
               <Icon name="maximize" size={14} />
             </button>
-            <button className="qr-icon-btn" onClick={onPopOut} {...tipAttrs(t("qrPopOut"))}>
+            <button className="qr-icon-btn" {...popOutClick} {...tipAttrs(t("qrPopOut"))}>
               <Icon name="popout" size={14} />
             </button>
-            <button className="qr-icon-btn" onClick={onClose} {...tipAttrs(t("qrCloseSave"), "Esc")}>
+            <button className="qr-icon-btn" {...closeClick} {...tipAttrs(t("qrCloseSave"), "Esc")}>
               <Icon name="x" size={14} />
             </button>
           </div>
         </header>
+        {subjectRow}
         {recipRows}
         {body("qr-body")}
+        {/* 转发/回复会带上的签名与原文引用：默认收起，点「显示引用内容」才展开 */}
+        <QuotePreview html={q.tail} />
         {footer}
       </section>
     );
@@ -266,25 +308,43 @@ export function QuickReply({ seed, accounts, handle, onClose, onSend, onPopOut, 
     <section className="qr-full" role="dialog" aria-label={subject} onKeyDown={onKey}>
       <header className="qr-full-bar">
         <div className="qr-bar-group">
-          <button className="qr-icon-btn" onClick={onClose} {...tipAttrs(t("qrCloseSave"), "Esc")}>
+          <button className="qr-icon-btn" {...closeClick} {...tipAttrs(t("qrCloseSave"), "Esc")}>
             <Icon name="x" size={15} />
           </button>
           <span className="qr-sep" aria-hidden="true" />
-          <button className="qr-icon-btn" onClick={() => setFull(false)} {...tipAttrs(t("qrShrink"))}>
+          <button className="qr-icon-btn" {...pressClick(() => setFull(false))} {...tipAttrs(t("qrShrink"))}>
             <Icon name="minimize" size={15} />
           </button>
-          <button className="qr-icon-btn" onClick={onPopOut} {...tipAttrs(t("qrPopOut"))}>
+          <button className="qr-icon-btn" {...popOutClick} {...tipAttrs(t("qrPopOut"))}>
             <Icon name="popout" size={15} />
           </button>
         </div>
       </header>
       <div className="qr-full-main">
-        <h2 className="qr-full-title">{subject}</h2>
+        {q.kind === "draft" ? subjectRow : <h2 className="qr-full-title">{subject}</h2>}
         {recipRows}
         {body("qr-full-body")}
+        <QuotePreview html={q.tail} />
       </div>
       {footer}
     </section>
+  );
+}
+
+/** 引用原文预览：默认收起成一行，点开才显示（QQ 邮箱、Outlook 都是这个习惯）。
+ *  引用照常随邮件发出，这里只是别让整段原文一打开就占满小窗。 */
+function QuotePreview({ html }: { html: string }) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  if (!html.trim()) return null;
+  return (
+    <>
+      <button type="button" className="qr-quote-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
+        <span>{open ? t("hideQuote") : t("showQuote")}</span>
+      </button>
+      {open && <div className="qr-quoted" aria-label={t("quote")} dangerouslySetInnerHTML={{ __html: html }} />}
+    </>
   );
 }
 

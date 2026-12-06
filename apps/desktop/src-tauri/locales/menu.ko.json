@@ -1,6 +1,10 @@
 {
   "app.name": "100mail",
   "app.about": "100mail에 관하여",
+  "about.tagline": "오픈소스, 로컬 우선 이메일 클라이언트",
+  "about.website": "웹사이트",
+  "about.source": "소스 코드",
+  "about.license": "AGPL-3.0 라이선스",
   "app.check-update": "업데이트 확인…",
   "app.diagnostics": "진단 정보",
   "app.settings": "설정…",

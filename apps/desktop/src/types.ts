@@ -264,6 +264,12 @@ export interface NewMailPayload {
   items?: MessageSummary[];
 }
 
+/** 点系统通知后由后端发来：打开这封邮件（前端切到能看到它的视图再打开正文） */
+export interface OpenMessagePayload {
+  accountId: Id;
+  messageId: Id;
+}
+
 export interface OpFailedPayload {
   message: string;
 }

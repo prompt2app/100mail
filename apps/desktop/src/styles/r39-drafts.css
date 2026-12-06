@@ -1,0 +1,176 @@
+/* 第 39 节：草稿列表与删除按钮的可点击区域。
+   本文件最后引入（main.tsx），确保覆盖前面各轮的同名规则。 */
+
+/* 草稿行与收件箱同一套样式：头像 + 人名 / 主题 / 摘要三行。
+   没填收件人时：人名位置写「未填写收件人」（灰色），头像为实心灰底铅笔（覆盖 r17 的描边圆） */
+/* 占位文字（未填写收件人、无主题）一律灰色，和真正写了的内容区分开。
+   选择器带上 :root[data-theme] 和 .list-pane：要压过 r6 / r12 / r15 里写死人名、主题颜色的规则 */
+:root[data-theme] .list-pane .vlist .row .row-from-text.row-draft-none,
+:root[data-theme] .list-pane .vlist .row .row-subject.row-draft-none {
+  color: var(--faint);
+  font-weight: 400;
+}
+.vlist .row-avatar.draft-avatar {
+  border: 0;
+  background: #c9d0da;
+  color: #fff;
+}
+:root[data-theme="dark"] .vlist .row-avatar.draft-avatar {
+  background: #4a525e;
+  color: #d5dae1;
+}
+
+/* 悬停删除按钮太小、点到边缘没反应：列宽加大到 26px，三个按钮各 22px 高，整列垂直平铺 */
+.list-pane .vlist .row-left {
+  width: calc(26px * var(--ui-scale));
+}
+.list-pane .vlist .row-left .hover-btn.tri {
+  width: calc(26px * var(--ui-scale));
+  height: calc(22px * var(--ui-scale));
+  min-height: calc(22px * var(--ui-scale));
+  max-height: calc(22px * var(--ui-scale));
+}
+.list-pane .vlist .row-left .hover-btn.tri svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* 草稿卡片的 删除 / 编辑 / 发送：按钮加高，并把命中区域向外扩，边缘也能点到 */
+.draft-actions .qr-pill {
+  position: relative;
+  height: 32px;
+  padding: 0 14px;
+}
+.draft-actions .qr-pill::after {
+  content: "";
+  position: absolute;
+  inset: -4px -2px;
+}
+
+/* 草稿箱里编辑草稿：和「新邮件」窗口同一套表单（发件账号 / 收件人联想 / 抄送 / 主题 / 格式栏 / 保存草稿 + 发送），
+   只是不浮在屏幕中间，而是铺满阅读区（和快速回复「放大」的位置一样） */
+.compose.compose-embedded {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+
+/* 深色模式：草稿正文里写死的黑字（其它客户端存的草稿常带 color:#000 的外层）在深色底上几乎看不见。
+   编辑时按正常文字色显示；只影响显示，发出去的邮件里颜色不变。 */
+:root[data-theme="dark"] .compose .editor [style*="color:#000"],
+:root[data-theme="dark"] .compose .editor [style*="color: #000"],
+:root[data-theme="dark"] .compose .editor [style*="color:black"],
+:root[data-theme="dark"] .compose .editor [style*="color: black"],
+:root[data-theme="dark"] .compose .editor [style*="color: rgb(0, 0, 0)"],
+:root[data-theme="dark"] .compose .editor [style*="color:rgb(0,0,0)"] {
+  color: var(--text) !important;
+}
+
+/* ---------- 写信表单（新邮件窗口 + 草稿箱里嵌入的编辑器）视觉优化 ---------- */
+
+/* 收件人输入框：去掉聚焦时的蓝色方框，只保留光标（整行本身就是输入区域） */
+.compose .chip-input:focus,
+.compose .chip-input:focus-visible,
+.compose .subject-input:focus-visible,
+.compose .account-select:focus-visible {
+  outline: none;
+}
+
+/* 收件人标签：深蓝底配蓝字看不清 → 中性浅底 + 正常文字色，× 弱化，悬停再显出来 */
+.compose .chip {
+  height: 24px;
+  padding: 0 4px 0 10px;
+  border-radius: 12px;
+  background: var(--hover);
+  color: var(--text);
+  font-weight: 400;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.compose .chip button {
+  color: var(--faint);
+  opacity: 1;
+}
+.compose .chip button:hover {
+  background: var(--line-strong);
+  color: var(--text);
+}
+
+/* 联系人联想：选中项不用整条亮蓝，换成淡淡的选中底色；名字正常色、邮箱弱化 */
+.compose .popover.suggest .pop-item:hover,
+.compose .popover.suggest .pop-item.active {
+  background: var(--sel-bg);
+  color: var(--text);
+}
+.compose .popover.suggest .pop-item .faint,
+.compose .popover.suggest .pop-item:hover .faint,
+.compose .popover.suggest .pop-item.active .faint {
+  color: var(--faint);
+}
+.compose .popover.suggest .pop-item {
+  min-height: 34px;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+/* 格式栏：和表单同一个底色，不再像断开的一截深色条 */
+.compose .rt-toolbar {
+  background: transparent;
+  padding: 4px 12px;
+}
+
+/* 主题：不用粗体，和收件人等字段同一个分量 */
+.compose .subject-input {
+  font-weight: 500;
+}
+
+/* 联系人联想列表：只亮一条（鼠标悬停即为选中项）；头像 + 名字 + 邮箱；不拉满整行 */
+.compose .popover.suggest {
+  right: auto;
+  width: min(440px, 100%);
+  padding: 4px;
+}
+.compose .popover.suggest .pop-item {
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 10px;
+}
+.compose .popover.suggest .pop-item:hover:not(.active) {
+  background: transparent;
+}
+.compose .sg-avatar {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+.compose .sg-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compose .sg-email {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+}
+
+/* 输入法拼写中：联想列表下移，让出光标正下方输入法候选框的位置（候选框约 64px 高），否则第一条点不到 */
+.compose .popover.suggest.below-ime {
+  top: calc(100% + 76px);
+}

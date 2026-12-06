@@ -475,6 +475,86 @@ impl Store {
         Ok(())
     }
 
+    /// 删除某账号下指定 Message-ID 的本地邮件，返回涉及的文件夹 id。
+    /// 删除草稿时用：服务器草稿在本地是 Drafts 文件夹里的普通邮件，删掉后列表/会话立即消失，不用等下一轮同步。
+    pub fn delete_messages_by_message_id(&self, account_id: &str, message_id_header: &str) -> Result<Vec<String>> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction()?;
+        let rows: Vec<(String, String)> = {
+            let mut st = tx.prepare(
+                "SELECT id, folder_id FROM messages WHERE account_id = ?1 AND json_extract(extra_json, '$.messageIdHeader') = ?2",
+            )?;
+            let iter = st.query_map(params![account_id, message_id_header], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            iter.collect::<rusqlite::Result<_>>()?
+        };
+        let mut folders = Vec::new();
+        for (id, folder_id) in rows {
+            tx.execute("DELETE FROM fts WHERE message_id = ?1", params![id])?;
+            tx.execute("DELETE FROM messages WHERE id = ?1", params![id])?;
+            if !folders.contains(&folder_id) {
+                folders.push(folder_id);
+            }
+        }
+        tx.commit()?;
+        Ok(folders)
+    }
+
+    /// 按 Message-ID 删除邮件（不限账号），返回受影响账号的文件夹。
+    /// 本地草稿记录丢了（比如旧版本留下的数据）时，删除草稿仍要能把同步回来的服务器副本清掉。
+    pub fn delete_messages_by_message_id_all(&self, message_id_header: &str) -> Result<Vec<(String, String)>> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction()?;
+        let rows: Vec<(String, String, String)> = {
+            let mut st = tx.prepare(
+                "SELECT id, account_id, folder_id FROM messages WHERE json_extract(extra_json, '$.messageIdHeader') = ?1",
+            )?;
+            let iter = st.query_map(params![message_id_header], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            iter.collect::<rusqlite::Result<_>>()?
+        };
+        let mut hits = Vec::new();
+        for (id, account_id, folder_id) in rows {
+            tx.execute("DELETE FROM fts WHERE message_id = ?1", params![id])?;
+            tx.execute("DELETE FROM messages WHERE id = ?1", params![id])?;
+            let pair = (account_id, folder_id);
+            if !hits.contains(&pair) {
+                hits.push(pair);
+            }
+        }
+        tx.commit()?;
+        Ok(hits)
+    }
+
+    /// 某文件夹里是否有 uid 小于 uid_base 的真实邮件，主题相同、日期在 date±tolerance 内。
+    /// 发信后核对「已发送」占位用：服务器自动保存副本时可能改写 Message-ID（QQ 会），
+    /// 所以按主题 + Date 头匹配，不按 Message-ID。
+    pub fn folder_has_real_message_near(
+        &self,
+        folder_id: &str,
+        uid_base: u32,
+        subject: &str,
+        date: i64,
+        tolerance: i64,
+    ) -> Result<bool> {
+        let c = self.conn.lock().unwrap();
+        let found: i64 = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE folder_id = ?1 AND uid < ?2 AND deleted = 0
+                AND subject = ?3 AND date BETWEEN ?4 AND ?5)",
+            params![folder_id, uid_base as i64, subject, date - tolerance, date + tolerance],
+            |r| r.get(0),
+        )?;
+        Ok(found != 0)
+    }
+
+    /// 某文件夹里的本地「已发送占位」（uid >= uid_base 的行）：(id, 主题, 日期)。
+    pub fn local_sent_placeholders(&self, folder_id: &str, uid_base: u32) -> Result<Vec<(String, String, i64)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT id, subject, date FROM messages WHERE folder_id = ?1 AND uid >= ?2 AND deleted = 0 ORDER BY date",
+        )?;
+        let rows = st.query_map(params![folder_id, uid_base as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// 清空文件夹（UIDVALIDITY 变化时使用）。
     pub fn clear_folder(&self, folder_id: &str) -> Result<()> {
         let mut c = self.conn.lock().unwrap();
@@ -492,6 +572,16 @@ impl Store {
             params![folder_id, uidvalidity as i64, last_uid as i64],
         )?;
         Ok(())
+    }
+
+    /// 某个视图（当前文件夹 / 统一视图，可带搜索）里所有未读邮件的 id，不受分页限制。
+    /// 「全部设为已读」用：只返回未读的，避免把已经读过的一起改写、也减少服务器 STORE 的量。
+    pub fn unseen_message_ids_matching(&self, q: &ListQuery, now: i64) -> Result<Vec<String>> {
+        let (filter, params_v) = build_filter(q, now);
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&format!("SELECT id FROM messages WHERE ({filter}) AND seen = 0"))?;
+        let rows = st.query_map(params_from_iter(params_v.iter()), |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// 列表查询：统一收件箱、文件夹、置顶、稍后、星标、定时（定时发送见 outbox，这里返回空）。
@@ -512,8 +602,10 @@ impl Store {
         )?;
         params_v.push(Value::Integer(q.limit));
         params_v.push(Value::Integer(q.offset));
+        // 会话封数只算当前视图里的（f）：之前按账号统计全部文件夹，会把废纸篓里的 11 封、草稿箱里的 4 封
+        // 也算进来，收件箱里明明只有 2 封却显示「19」，对不上列表。
         let sql = format!(
-            "{cte} SELECT r.sum_json, (SELECT COUNT(*) FROM messages t WHERE t.account_id = r.account_id AND t.thread_id = r.thread_id AND t.deleted = 0),
+            "{cte} SELECT r.sum_json, (SELECT COUNT(*) FROM f t WHERE t.account_id = r.account_id AND t.thread_id = r.thread_id),
              (SELECT COUNT(*) FROM f t WHERE t.account_id = r.account_id AND t.thread_id = r.thread_id AND t.seen = 0)
              FROM r WHERE rn = 1 ORDER BY pinned DESC, date DESC LIMIT ? OFFSET ?"
         );
@@ -721,10 +813,48 @@ impl Store {
         })
     }
 
+    /// 本地草稿列表（草稿箱的唯一数据源），按更新时间倒序。
+    pub fn list_drafts(&self, account_id: Option<&str>) -> Result<Vec<(String, DraftRow, i64)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT id, data, server_folder, server_uid, updated_at FROM drafts
+             WHERE (?1 IS NULL OR account_id = ?1) ORDER BY updated_at DESC",
+        )?;
+        let rows = st.query_map(params![account_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, data, folder, uid, updated) = row?;
+            out.push((
+                id,
+                DraftRow { draft: unjson(&data)?, server_folder: folder, server_uid: uid.map(|v| v as u32) },
+                updated,
+            ));
+        }
+        Ok(out)
+    }
+
     pub fn delete_draft(&self, id: &str) -> Result<()> {
         let c = self.conn.lock().unwrap();
         c.execute("DELETE FROM drafts WHERE id = ?1", params![id])?;
         Ok(())
+    }
+
+    /// 按 Message-ID 查邮件所在的账号与文件夹（不删除）。清理已删除/已发送草稿的本地记录时用。
+    pub fn message_folders_by_message_id(&self, message_id_header: &str) -> Result<Vec<(String, String)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT account_id, folder_id FROM messages WHERE json_extract(extra_json, '$.messageIdHeader') = ?1",
+        )?;
+        let rows = st.query_map(params![message_id_header], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     // ---------- 发件箱 ----------
@@ -1100,6 +1230,15 @@ impl Store {
         Ok(())
     }
 
+    /// 删掉一个 token 里指定邮件的撤销记录（移动失败的那些，撤销时不该再去找）。
+    pub fn delete_undo_rows(&self, token: &str, message_ids: &[String]) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        for id in message_ids {
+            c.execute("DELETE FROM undo_moves WHERE token = ?1 AND message_id = ?2", params![token, id])?;
+        }
+        Ok(())
+    }
+
     /// 启动时清理过期的撤销记录。
     pub fn purge_undo_moves(&self, now: i64) -> Result<()> {
         let c = self.conn.lock().unwrap();
@@ -1343,6 +1482,9 @@ fn date_filter(mailbox: &MailboxRef, range: &DateRange, exclude_folders: &[Strin
     let q = ListQuery { mailbox: mailbox.clone(), search: None, unread_only: false, offset: 0, limit: 0, threaded: false };
     let (mut filter, mut ps) = build_filter(&q, 0);
     filter.push_str(" AND snooze_until IS NULL");
+    // 本地「已发送占位」服务器上没有这封，不参与按日期统计与归档（真实副本同步回来后再说）
+    filter.push_str(" AND uid < ?");
+    ps.push(Value::Integer(crate::engine::LOCAL_SENT_UID_BASE as i64));
     if !exclude_folders.is_empty() {
         let marks = vec!["?"; exclude_folders.len()].join(",");
         filter.push_str(&format!(" AND folder_id NOT IN ({marks})"));

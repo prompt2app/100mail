@@ -26,659 +26,7 @@ fn xoauth2_expected() -> String {
 
 // ---------------------------------------------------------------- 假服务器
 
-#[derive(Clone)]
-struct FMsg {
-    uid: u32,
-    flags: BTreeSet<String>,
-    raw: Vec<u8>,
-    /// INTERNALDATE（IMAP 日期格式）；None 时用固定的 2026-06-01，测试里需要“刚到”的邮件时用 add_at 指定
-    idate: Option<String>,
-}
-
-#[derive(Clone)]
-struct FFolder {
-    attrs: Vec<&'static str>,
-    uidvalidity: u32,
-    uidnext: u32,
-    msgs: Vec<FMsg>,
-}
-
-#[derive(Default)]
-struct FState {
-    folders: BTreeMap<String, FFolder>,
-    sent_smtp: Vec<(Vec<String>, Vec<u8>)>,
-    user: String,
-    pass: String,
-    /// 收到的 UID 子命令次数，键如 "UID MOVE"、"UID SEARCH"。
-    counts: BTreeMap<String, usize>,
-    /// true 时不广告 MOVE（测试没有 MOVE 扩展的服务器）。
-    no_move: bool,
-    /// true 时不广告 UIDPLUS（没有 UID EXPUNGE 的服务器，只能用裸 EXPUNGE）。
-    no_uidplus: bool,
-    /// true 时 UID MOVE 一律返回 NO（模拟服务器拒绝移动，用于验证失败时邮件不丢）。
-    fail_move: bool,
-}
-
-#[derive(Clone)]
-struct Fake {
-    state: Arc<Mutex<FState>>,
-    imap_port: u16,
-    smtp_port: u16,
-}
-
-const USER: &str = "tester@example.com";
-const PASS: &str = "auth-code-123";
-
-impl Fake {
-    async fn start() -> Fake {
-        let mut st = FState { user: USER.into(), pass: PASS.into(), ..Default::default() };
-        for (name, attrs) in [
-            ("INBOX", vec![]),
-            ("Sent Messages", vec!["Sent"]),
-            ("Drafts", vec!["Drafts"]),
-            ("Deleted Messages", vec!["Trash"]),
-            ("Archive", vec!["Archive"]),
-            ("Junk E-mail", vec!["Junk"]),
-        ] {
-            st.folders.insert(name.into(), FFolder { attrs, uidvalidity: 1000, uidnext: 1, msgs: vec![] });
-        }
-        let state = Arc::new(Mutex::new(st));
-        let il = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let imap_port = il.local_addr().unwrap().port();
-        let sl = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let smtp_port = sl.local_addr().unwrap().port();
-        let s1 = state.clone();
-        tokio::spawn(async move {
-            loop {
-                let Ok((sock, _)) = il.accept().await else { break };
-                let s = s1.clone();
-                tokio::spawn(async move { serve_imap(sock, s).await });
-            }
-        });
-        let s2 = state.clone();
-        tokio::spawn(async move {
-            loop {
-                let Ok((sock, _)) = sl.accept().await else { break };
-                let s = s2.clone();
-                tokio::spawn(async move { serve_smtp(sock, s).await });
-            }
-        });
-        Fake { state, imap_port, smtp_port }
-    }
-
-    fn add(&self, folder: &str, raw: &str, flags: &[&str]) -> u32 {
-        let mut st = self.state.lock().unwrap();
-        let f = st.folders.get_mut(folder).expect("folder");
-        let uid = f.uidnext;
-        f.uidnext += 1;
-        f.msgs.push(FMsg { uid, flags: flags.iter().map(|s| s.to_string()).collect(), raw: raw.as_bytes().to_vec(), idate: None });
-        uid
-    }
-
-    /// 同 `add`，但指定 INTERNALDATE（IMAP 日期格式），用于测试“6 小时内”这类时间窗口。
-    fn add_at(&self, folder: &str, raw: &str, flags: &[&str], idate: &str) -> u32 {
-        let uid = self.add(folder, raw, flags);
-        let mut st = self.state.lock().unwrap();
-        if let Some(m) = st.folders.get_mut(folder).and_then(|f| f.msgs.iter_mut().find(|m| m.uid == uid)) {
-            m.idate = Some(idate.to_string());
-        }
-        uid
-    }
-
-    fn flags(&self, folder: &str, uid: u32) -> BTreeSet<String> {
-        let st = self.state.lock().unwrap();
-        st.folders[folder].msgs.iter().find(|m| m.uid == uid).map(|m| m.flags.clone()).unwrap_or_default()
-    }
-
-    fn uids(&self, folder: &str) -> Vec<u32> {
-        let st = self.state.lock().unwrap();
-        st.folders[folder].msgs.iter().map(|m| m.uid).collect()
-    }
-
-    fn remove(&self, folder: &str, uid: u32) {
-        let mut st = self.state.lock().unwrap();
-        st.folders.get_mut(folder).unwrap().msgs.retain(|m| m.uid != uid);
-    }
-
-    /// 服务器收到过多少次某个 UID 子命令，例如 count("UID MOVE")。
-    fn count(&self, cmd: &str) -> usize {
-        self.state.lock().unwrap().counts.get(cmd).copied().unwrap_or(0)
-    }
-
-    /// 之后的连接不再广告 MOVE。
-    fn disable_move(&self) {
-        self.state.lock().unwrap().no_move = true;
-    }
-
-    /// 打开/关闭 UID MOVE 失败注入（当前与之后的命令都生效）。
-    fn fail_moves(&self, on: bool) {
-        self.state.lock().unwrap().fail_move = on;
-    }
-
-    /// 之后的连接不再广告 UIDPLUS。
-    fn disable_uidplus(&self) {
-        self.state.lock().unwrap().no_uidplus = true;
-    }
-
-    fn sent(&self) -> Vec<(Vec<String>, Vec<u8>)> {
-        self.state.lock().unwrap().sent_smtp.clone()
-    }
-
-    fn account(&self, port_imap: bool) -> ServerConfig {
-        ServerConfig {
-            host: "127.0.0.1".into(),
-            port: if port_imap { self.imap_port } else { self.smtp_port },
-            security: Security::None,
-        }
-    }
-}
-
-fn quoted_strings(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_q = false;
-    for c in s.chars() {
-        match c {
-            '"' if !in_q => in_q = true,
-            '"' if in_q => {
-                in_q = false;
-                out.push(std::mem::take(&mut cur));
-            }
-            _ if in_q => cur.push(c),
-            _ => {}
-        }
-    }
-    out
-}
-
-fn parse_set(set: &str, max: u32) -> Vec<u32> {
-    let mut v = Vec::new();
-    for part in set.split(',') {
-        if let Some((a, b)) = part.split_once(':') {
-            let lo: u32 = a.parse().unwrap_or(1);
-            let hi: u32 = if b == "*" { max } else { b.parse().unwrap_or(max) };
-            let (lo, hi) = (lo.min(hi), lo.max(hi));
-            v.extend(lo..=hi);
-        } else if let Ok(n) = part.parse() {
-            v.push(n);
-        }
-    }
-    v
-}
-
-fn fetch_line(seq: usize, m: &FMsg, items: &str) -> Vec<u8> {
-    let mut out = format!("* {seq} FETCH (UID {}", m.uid);
-    if items.contains("FLAGS") {
-        out += &format!(" FLAGS ({})", m.flags.iter().cloned().collect::<Vec<_>>().join(" "));
-    }
-    if items.contains("INTERNALDATE") {
-        let idate = m.idate.as_deref().unwrap_or("01-Jun-2026 10:00:00 +0800");
-        out += &format!(" INTERNALDATE \"{idate}\"");
-    }
-    if items.contains("RFC822.SIZE") {
-        out += &format!(" RFC822.SIZE {}", m.raw.len());
-    }
-    let mut bytes = Vec::new();
-    let split = m.raw.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4).unwrap_or(m.raw.len());
-    let (header, text) = m.raw.split_at(split);
-    let lit = |label: &str, data: &[u8], out: &mut String, bytes: &mut Vec<u8>| {
-        out.push_str(&format!(" {label} {{{}}}\r\n", data.len()));
-        bytes.extend_from_slice(out.as_bytes());
-        bytes.extend_from_slice(data);
-        out.clear();
-    };
-    if items.contains("BODY.PEEK[]") || items.contains("BODY[]") {
-        lit("BODY[]", &m.raw, &mut out, &mut bytes);
-    } else {
-        if items.contains("[HEADER]") {
-            lit("BODY[HEADER]", header, &mut out, &mut bytes);
-        }
-        if items.contains("[TEXT]") {
-            let t = &text[..text.len().min(2048)];
-            lit("BODY[TEXT]<0>", t, &mut out, &mut bytes);
-        }
-    }
-    out += ")\r\n";
-    bytes.extend_from_slice(out.as_bytes());
-    bytes
-}
-
-/// SEARCH 参数切词：括号单独成词，带引号的字符串整体成一个词（保留引号）。
-fn search_tokens(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_q = false;
-    for c in s.chars() {
-        if in_q {
-            cur.push(c);
-            if c == '"' {
-                in_q = false;
-                out.push(std::mem::take(&mut cur));
-            }
-            continue;
-        }
-        match c {
-            '"' => {
-                cur.push('"');
-                in_q = true;
-            }
-            '(' | ')' => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-                out.push(c.to_string());
-            }
-            ' ' | '\t' | '\r' | '\n' => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-            }
-            _ => cur.push(c),
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-/// 假服务器的 SEARCH 求值：支持 ALL、DELETED、HEADER <字段> "<值>"（值为子串匹配）、OR、括号分组；其他条件视为匹配。
-fn search_key(t: &[String], i: &mut usize, m: &FMsg) -> bool {
-    let Some(tok) = t.get(*i) else { return true };
-    *i += 1;
-    match tok.to_uppercase().as_str() {
-        "(" => {
-            let mut all = true;
-            while *i < t.len() && t[*i].as_str() != ")" {
-                all &= search_key(t, i, m);
-            }
-            *i += 1; // 跳过 ")"
-            all
-        }
-        "OR" => {
-            let a = search_key(t, i, m);
-            let b = search_key(t, i, m);
-            a || b
-        }
-        "ALL" => true,
-        "DELETED" => m.flags.contains("\\Deleted"),
-        "HEADER" => {
-            *i += 1; // 字段名
-            let val = t.get(*i).map(|v| v.trim_matches('"').replace("\\\"", "\"")).unwrap_or_default();
-            *i += 1;
-            String::from_utf8_lossy(&m.raw).contains(&val)
-        }
-        _ => true,
-    }
-}
-
-async fn serve_imap(sock: tokio::net::TcpStream, state: Arc<Mutex<FState>>) {
-    let (r, mut w) = sock.into_split();
-    let mut r = BufReader::new(r);
-    let mut selected: Option<String> = None;
-    let _ = w.write_all(b"* OK fake imap ready\r\n").await;
-    loop {
-        let mut line = String::new();
-        if r.read_line(&mut line).await.unwrap_or(0) == 0 {
-            break;
-        }
-        let line = line.trim_end().to_string();
-        let (tag, rest) = match line.split_once(' ') {
-            Some(x) => x,
-            None => continue,
-        };
-        let (cmd, args) = rest.split_once(' ').unwrap_or((rest, ""));
-        let cmd = cmd.to_uppercase();
-        let mut out: Vec<u8> = Vec::new();
-        let ok = |t: &str| format!("{t} OK done\r\n").into_bytes();
-        match cmd.as_str() {
-            "CAPABILITY" => {
-                let (move_cap, uidplus_cap) = {
-                    let st = state.lock().unwrap();
-                    (if st.no_move { "" } else { " MOVE" }, if st.no_uidplus { "" } else { " UIDPLUS" })
-                };
-                out.extend(format!("* CAPABILITY IMAP4rev1{uidplus_cap} IDLE ID{move_cap}\r\n").as_bytes());
-                out.extend(ok(tag));
-            }
-            "ID" => {
-                out.extend(b"* ID NIL\r\n".iter());
-                out.extend(ok(tag));
-            }
-            "NOOP" => out.extend(ok(tag)),
-            "LOGIN" => {
-                let creds = quoted_strings(args);
-                let st = state.lock().unwrap();
-                if creds.len() == 2 && creds[0] == st.user && creds[1] == st.pass {
-                    out.extend(ok(tag));
-                } else {
-                    out.extend(format!("{tag} NO LOGIN failed\r\n").as_bytes());
-                }
-            }
-            "LIST" => {
-                let st = state.lock().unwrap();
-                for (name, f) in st.folders.iter() {
-                    let attrs: Vec<String> = std::iter::once("\\HasNoChildren".to_string())
-                        .chain(f.attrs.iter().map(|a| format!("\\{a}")))
-                        .collect();
-                    out.extend(format!("* LIST ({}) \"/\" \"{}\"\r\n", attrs.join(" "), name).as_bytes());
-                }
-                out.extend(ok(tag));
-            }
-            "CREATE" => {
-                let name = quoted_strings(args).pop().unwrap_or_default();
-                state.lock().unwrap().folders.entry(name).or_insert(FFolder { attrs: vec![], uidvalidity: 2000, uidnext: 1, msgs: vec![] });
-                out.extend(ok(tag));
-            }
-            "SELECT" | "EXAMINE" => {
-                let name = quoted_strings(args).pop().unwrap_or_default();
-                let st = state.lock().unwrap();
-                match st.folders.get(&name) {
-                    Some(f) => {
-                        selected = Some(name.clone());
-                        out.extend(format!("* {} EXISTS\r\n* 0 RECENT\r\n", f.msgs.len()).as_bytes());
-                        out.extend(b"* FLAGS (\\Seen \\Answered \\Flagged \\Deleted \\Draft)\r\n");
-                        out.extend(format!("* OK [UIDVALIDITY {}] ok\r\n* OK [UIDNEXT {}] ok\r\n", f.uidvalidity, f.uidnext).as_bytes());
-                        out.extend(format!("{tag} OK [READ-WRITE] SELECT completed\r\n").as_bytes());
-                    }
-                    None => out.extend(format!("{tag} NO no such mailbox\r\n").as_bytes()),
-                }
-            }
-            "UID" => {
-                let (sub, sargs) = args.split_once(' ').unwrap_or((args, ""));
-                let sub = sub.to_uppercase();
-                let Some(sel) = selected.clone() else {
-                    out.extend(format!("{tag} NO no mailbox selected\r\n").as_bytes());
-                    if w.write_all(&out).await.is_err() {
-                        break;
-                    }
-                    continue;
-                };
-                let mut st = state.lock().unwrap();
-                *st.counts.entry(format!("UID {sub}")).or_default() += 1;
-                let max = st.folders[&sel].msgs.iter().map(|m| m.uid).max().unwrap_or(0);
-                match sub.as_str() {
-                    "SEARCH" => {
-                        // 条件求值见 search_key：ALL、DELETED、HEADER、OR、括号
-                        let toks = search_tokens(sargs);
-                        let ids: Vec<String> = st.folders[&sel]
-                            .msgs
-                            .iter()
-                            .filter(|m| {
-                                let mut i = 0;
-                                search_key(&toks, &mut i, m)
-                            })
-                            .map(|m| m.uid.to_string())
-                            .collect();
-                        out.extend(format!("* SEARCH {}\r\n", ids.join(" ")).as_bytes());
-                        out.extend(ok(tag));
-                    }
-                    "FETCH" => {
-                        let (set, items) = sargs.split_once(' ').unwrap_or((sargs, ""));
-                        let wanted: Vec<u32> = if set.contains('*') || set.contains(':') {
-                            let (lo, _) = set.split_once(':').unwrap_or((set, "0"));
-                            let lo: u32 = lo.parse().unwrap_or(1);
-                            let _ = lo;
-                            parse_set(set, max)
-                        } else {
-                            parse_set(set, max)
-                        };
-                        let msgs = st.folders[&sel].msgs.clone();
-                        for (i, m) in msgs.iter().enumerate() {
-                            if wanted.contains(&m.uid) {
-                                out.extend(fetch_line(i + 1, m, items));
-                            }
-                        }
-                        out.extend(ok(tag));
-                    }
-                    "STORE" => {
-                        let mut parts = sargs.splitn(3, ' ');
-                        let set = parts.next().unwrap_or("");
-                        let op = parts.next().unwrap_or("");
-                        let flags_s = parts.next().unwrap_or("").trim_matches(|c| c == '(' || c == ')');
-                        let add = op.starts_with('+');
-                        let silent = op.contains("SILENT");
-                        let wanted = parse_set(set, max);
-                        let f = st.folders.get_mut(&sel).unwrap();
-                        for (i, m) in f.msgs.iter_mut().enumerate() {
-                            if wanted.contains(&m.uid) {
-                                for fl in flags_s.split_whitespace() {
-                                    if add {
-                                        m.flags.insert(fl.to_string());
-                                    } else {
-                                        m.flags.remove(fl);
-                                    }
-                                }
-                                if !silent {
-                                    out.extend(format!("* {} FETCH (UID {} FLAGS ({}))\r\n", i + 1, m.uid, m.flags.iter().cloned().collect::<Vec<_>>().join(" ")).as_bytes());
-                                }
-                            }
-                        }
-                        out.extend(ok(tag));
-                    }
-                    "MOVE" => {
-                        // UID MOVE <set> <dest>：复制到目标并从源删除，每条被移走的邮件发一个 EXPUNGE
-                        if st.no_move {
-                            out.extend(format!("{tag} BAD unsupported UID command\r\n").as_bytes());
-                        } else if st.fail_move {
-                            out.extend(format!("{tag} NO injected move failure\r\n").as_bytes());
-                        } else {
-                            let mut parts = sargs.splitn(2, ' ');
-                            let set = parts.next().unwrap_or("");
-                            let dest = quoted_strings(parts.next().unwrap_or("")).pop().unwrap_or_default();
-                            let wanted = parse_set(set, max);
-                            if !st.folders.contains_key(&dest) {
-                                out.extend(format!("{tag} NO [TRYCREATE] no such mailbox\r\n").as_bytes());
-                            } else {
-                                let src: Vec<FMsg> = st.folders[&sel].msgs.iter().filter(|m| wanted.contains(&m.uid)).cloned().collect();
-                                let d = st.folders.get_mut(&dest).unwrap();
-                                for m in src {
-                                    let nu = d.uidnext;
-                                    d.uidnext += 1;
-                                    d.msgs.push(FMsg { uid: nu, flags: m.flags.clone(), raw: m.raw.clone(), idate: m.idate.clone() });
-                                }
-                                let f = st.folders.get_mut(&sel).unwrap();
-                                let mut removed = 0usize;
-                                let mut keep = Vec::new();
-                                for (i, m) in f.msgs.iter().enumerate() {
-                                    if wanted.contains(&m.uid) {
-                                        out.extend(format!("* {} EXPUNGE\r\n", i + 1 - removed).as_bytes());
-                                        removed += 1;
-                                    } else {
-                                        keep.push(m.clone());
-                                    }
-                                }
-                                f.msgs = keep;
-                                out.extend(ok(tag));
-                            }
-                        }
-                    }
-                    "COPY" => {
-                        let mut parts = sargs.splitn(2, ' ');
-                        let set = parts.next().unwrap_or("");
-                        let dest = quoted_strings(parts.next().unwrap_or("")).pop().unwrap_or_default();
-                        let wanted = parse_set(set, max);
-                        let src: Vec<FMsg> = st.folders[&sel].msgs.iter().filter(|m| wanted.contains(&m.uid)).cloned().collect();
-                        if let Some(d) = st.folders.get_mut(&dest) {
-                            for m in src {
-                                let nu = d.uidnext;
-                                d.uidnext += 1;
-                                d.msgs.push(FMsg { uid: nu, flags: m.flags.clone(), raw: m.raw.clone(), idate: m.idate.clone() });
-                            }
-                            out.extend(ok(tag));
-                        } else {
-                            out.extend(format!("{tag} NO [TRYCREATE] no such mailbox\r\n").as_bytes());
-                        }
-                    }
-                    "EXPUNGE" => {
-                        let wanted = parse_set(sargs.split(' ').next().unwrap_or(""), max);
-                        let f = st.folders.get_mut(&sel).unwrap();
-                        let mut removed = 0usize;
-                        let mut keep = Vec::new();
-                        for (i, m) in f.msgs.iter().enumerate() {
-                            if wanted.contains(&m.uid) && m.flags.contains("\\Deleted") {
-                                out.extend(format!("* {} EXPUNGE\r\n", i + 1 - removed).as_bytes());
-                                removed += 1;
-                            } else {
-                                keep.push(m.clone());
-                            }
-                        }
-                        f.msgs = keep;
-                        out.extend(ok(tag));
-                    }
-                    _ => out.extend(format!("{tag} BAD unsupported UID command\r\n").as_bytes()),
-                }
-            }
-            "EXPUNGE" => out.extend(ok(tag)),
-            "APPEND" => {
-                // APPEND "folder" (flags) {n}
-                let folder = quoted_strings(args).into_iter().next().unwrap_or_default();
-                // 严格按 RFC 3501：标志列表必须是括号包起来的 flag-list，或者省略；裸的 `\Seen` 回 BAD。
-                let after_folder = args.splitn(3, '"').nth(2).unwrap_or("").trim_start();
-                if !(after_folder.starts_with('(') || after_folder.starts_with('{')) {
-                    out.extend(format!("{tag} BAD APPEND flag list must be parenthesized\r\n").as_bytes());
-                    if w.write_all(&out).await.is_err() {
-                        break;
-                    }
-                    continue;
-                }
-                let flags: Vec<String> = after_folder
-                    .strip_prefix('(')
-                    .and_then(|r| r.split_once(')'))
-                    .map(|(f, _)| f.split_whitespace().map(|s| s.to_string()).collect())
-                    .unwrap_or_default();
-                let size: usize = args
-                    .rsplit_once('{')
-                    .and_then(|(_, n)| n.trim_end_matches('}').trim_end_matches('+').parse().ok())
-                    .unwrap_or(0);
-                if !args.trim_end().ends_with("+}") {
-                    let _ = w.write_all(b"+ Ready for literal\r\n").await;
-                }
-                let mut buf = vec![0u8; size];
-                let _ = r.read_exact(&mut buf).await;
-                let mut tail = String::new();
-                let _ = r.read_line(&mut tail).await;
-                let mut st = state.lock().unwrap();
-                match st.folders.get_mut(&folder) {
-                    Some(f) => {
-                        let uid = f.uidnext;
-                        f.uidnext += 1;
-                        f.msgs.push(FMsg { uid, flags: flags.into_iter().collect(), raw: buf, idate: None });
-                        out.extend(ok(tag));
-                    }
-                    None => out.extend(format!("{tag} NO [TRYCREATE] no such mailbox\r\n").as_bytes()),
-                }
-            }
-            "IDLE" => {
-                let _ = w.write_all(b"+ idling\r\n").await;
-                loop {
-                    let mut l = String::new();
-                    if r.read_line(&mut l).await.unwrap_or(0) == 0 || l.trim().eq_ignore_ascii_case("DONE") {
-                        break;
-                    }
-                }
-                out.extend(ok(tag));
-            }
-            "AUTHENTICATE" => {
-                if args.trim().eq_ignore_ascii_case("XOAUTH2") {
-                    let _ = w.write_all(b"+ \r\n").await;
-                    let mut resp = String::new();
-                    let _ = r.read_line(&mut resp).await;
-                    let decoded = base64::engine::general_purpose::STANDARD
-                        .decode(resp.trim())
-                        .ok()
-                        .and_then(|b| String::from_utf8(b).ok())
-                        .unwrap_or_default();
-                    if decoded == xoauth2_expected() {
-                        out.extend(ok(tag));
-                    } else {
-                        out.extend(format!("{tag} NO [AUTHENTICATIONFAILED] invalid token\r\n").as_bytes());
-                    }
-                } else {
-                    out.extend(format!("{tag} NO unsupported mechanism\r\n").as_bytes());
-                }
-            }
-            "LOGOUT" => {
-                let _ = w.write_all(b"* BYE bye\r\n").await;
-                let _ = w.write_all(&ok(tag)).await;
-                break;
-            }
-            _ => out.extend(format!("{tag} BAD unknown command\r\n").as_bytes()),
-        }
-        if w.write_all(&out).await.is_err() {
-            break;
-        }
-    }
-}
-
-async fn serve_smtp(sock: tokio::net::TcpStream, state: Arc<Mutex<FState>>) {
-    let (r, mut w) = sock.into_split();
-    let mut r = BufReader::new(r);
-    let _ = w.write_all(b"220 fake smtp\r\n").await;
-    let mut rcpts: Vec<String> = Vec::new();
-    loop {
-        let mut line = String::new();
-        if r.read_line(&mut line).await.unwrap_or(0) == 0 {
-            break;
-        }
-        let up = line.trim_end().to_uppercase();
-        if up.starts_with("AUTH XOAUTH2") {
-            let b64 = line.trim_end().split_whitespace().nth(2).unwrap_or("").to_string();
-            let decoded = base64::engine::general_purpose::STANDARD
-                .decode(b64)
-                .ok()
-                .and_then(|b| String::from_utf8(b).ok())
-                .unwrap_or_default();
-            let reply: &[u8] = if decoded == xoauth2_expected() { b"235 authenticated\r\n" } else { b"535 bad token\r\n" };
-            let _ = w.write_all(reply).await;
-            continue;
-        }
-        if up.starts_with("AUTH LOGIN") {
-            let _ = w.write_all(b"334 VXNlcm5hbWU6\r\n").await;
-            let mut l = String::new();
-            let _ = r.read_line(&mut l).await;
-            let _ = w.write_all(b"334 UGFzc3dvcmQ6\r\n").await;
-            let mut l2 = String::new();
-            let _ = r.read_line(&mut l2).await;
-            let _ = w.write_all(b"235 authenticated\r\n").await;
-            continue;
-        }
-        if up.starts_with("AUTH PLAIN") {
-            let _ = w.write_all(b"235 authenticated\r\n").await;
-            continue;
-        }
-        let reply: &[u8] = if up.starts_with("EHLO") {
-            b"250-fake\r\n250-AUTH PLAIN LOGIN XOAUTH2\r\n250 OK\r\n"
-        } else if up.starts_with("HELO") || up.starts_with("MAIL FROM") || up.starts_with("RSET") || up.starts_with("NOOP") {
-            if up.starts_with("MAIL FROM") {
-                rcpts.clear();
-            }
-            b"250 OK\r\n"
-        } else if up.starts_with("RCPT TO") {
-            rcpts.push(line.trim().split_once(':').map(|x| x.1).unwrap_or("").trim_matches(|c| c == '<' || c == '>' || c == ' ').to_string());
-            b"250 OK\r\n"
-        } else if up == "DATA" {
-            let _ = w.write_all(b"354 go\r\n").await;
-            let mut data = Vec::new();
-            loop {
-                let mut l = String::new();
-                if r.read_line(&mut l).await.unwrap_or(0) == 0 || l == ".\r\n" {
-                    break;
-                }
-                data.extend_from_slice(l.as_bytes());
-            }
-            state.lock().unwrap().sent_smtp.push((rcpts.clone(), data));
-            b"250 queued\r\n"
-        } else if up.starts_with("QUIT") {
-            let _ = w.write_all(b"221 bye\r\n").await;
-            break;
-        } else {
-            b"502 unsupported\r\n"
-        };
-        if w.write_all(reply).await.is_err() {
-            break;
-        }
-    }
-}
+include!("support/fake_mail.rs");
 
 // ---------------------------------------------------------------- 引擎辅助
 
@@ -967,6 +315,112 @@ async fn send_undo_scheduled_and_append_to_sent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn send_from_163_does_not_append_a_duplicate_sent_copy() {
+    let h = setup().await;
+    // 163 邮箱：服务器自己会把 SMTP 发出的邮件存进「已发送」，客户端不能再 APPEND
+    let new = NewAccount {
+        email: "tester@163.com".into(),
+        display_name: "163".into(),
+        username: USER.into(),
+        imap: h.fake.account(true),
+        smtp: h.fake.account(false),
+    };
+    let acc = h.engine.add_account(new, PASS.into()).await.expect("添加 163 账号");
+    // 先同步出文件夹，否则 APPEND 会落到默认名 Sent，测不出重复
+    h.engine.sync_account(&acc.id).await.unwrap();
+    h.engine.start();
+    let draft = Draft {
+        account_id: acc.id.clone(),
+        to: vec![Address { name: None, email: "to@example.com".into() }],
+        subject: "163 发信".into(),
+        html: "<p>x</p>".into(),
+        ..Default::default()
+    };
+    h.engine.send(draft, Some(mail_core::now_ms())).unwrap();
+    let fake = h.fake.clone();
+    assert!(wait_until(|| !fake.sent().is_empty(), 15).await, "未通过 SMTP 发出");
+    // after_sent 在后台任务里执行，给它时间（错误地 APPEND 的话这里会出现一封）
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(fake.uids("Sent Messages").is_empty(), "163 服务器会自动保存已发送，客户端不应再 APPEND（否则出现两封一样的）");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sent_mail_shows_immediately_and_server_copy_replaces_placeholder() {
+    let h = setup().await;
+    // 163：服务器自己保存已发送副本（QQ/网易一样），而且保存是异步的——刚发完同步可能还看不到
+    let new = NewAccount {
+        email: "tester@163.com".into(),
+        display_name: "163".into(),
+        username: USER.into(),
+        imap: h.fake.account(true),
+        smtp: h.fake.account(false),
+    };
+    let acc = h.engine.add_account(new, PASS.into()).await.expect("添加 163 账号");
+    h.engine.sync_account(&acc.id).await.unwrap(); // 先同步出「已发送」文件夹
+    h.engine.start();
+    let q = ListQuery {
+        mailbox: MailboxRef::Role { role: FolderRole::Sent, account_id: Some(acc.id.clone()) },
+        search: None,
+        unread_only: false,
+        offset: 0,
+        limit: 10,
+        threaded: false,
+    };
+    let draft = Draft {
+        account_id: acc.id.clone(),
+        to: vec![Address { name: Some("收件人".into()), email: "to@example.com".into() }],
+        subject: "发完立刻可见".into(),
+        html: "<p>立刻可见的正文</p>".into(),
+        text: Some("立刻可见的正文".into()),
+        ..Default::default()
+    };
+    h.engine.send(draft, Some(mail_core::now_ms())).unwrap();
+    let fake = h.fake.clone();
+    assert!(wait_until(|| !fake.sent().is_empty(), 15).await, "未通过 SMTP 发出");
+    // 服务器还没保存副本：本地占位已在「已发送」，而且能直接打开正文
+    let engine = h.engine.clone();
+    let qq = q.clone();
+    assert!(
+        wait_until(|| engine.list_messages(&qq).map(|l| l.total == 1).unwrap_or(false), 5).await,
+        "发完应该在「已发送」立刻看到，不用等服务器保存副本再同步"
+    );
+    let list = h.engine.list_messages(&q).unwrap();
+    assert_eq!(list.items[0].subject, "发完立刻可见");
+    let detail = h.engine.get_message(&list.items[0].id).await.unwrap();
+    assert!(detail.html.unwrap_or_default().contains("立刻可见的正文"), "占位邮件应能直接打开正文");
+    // 服务器副本还没保存的这段时间里同步：占位不能当成「服务器上已删除」被清掉
+    h.engine.sync_account(&acc.id).await.unwrap();
+    assert_eq!(h.engine.list_messages(&q).unwrap().total, 1, "服务器副本还没保存时，占位不能被同步清掉");
+    // 服务器异步保存了副本：QQ 保存时会改写 Message-ID，占位仍要按主题 + 日期对上并被接替
+    let raw = String::from_utf8(h.fake.sent()[0].1.clone()).unwrap().replace("@100mail.local>", "@qq-rewritten>");
+    assert!(!raw.contains("@100mail.local>"), "测试数据应模拟 QQ 改写 Message-ID");
+    let uid = h.fake.add("Sent Messages", &raw, &["\\Seen"]);
+    h.engine.sync_account(&acc.id).await.unwrap();
+    let list = h.engine.list_messages(&q).unwrap();
+    assert_eq!(list.total, 1, "服务器副本同步回来后只应有一条（占位被替换）");
+    assert_eq!(list.items[0].id, format!("{}:Sent Messages|{uid}", acc.id), "留下的是服务器真实记录");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mark_all_read_marks_every_unread_in_view_and_syncs_to_server() {
+    let h = setup().await;
+    let u1 = h.fake.add("INBOX", &msg_raw("一", "a@example.com", "Message-ID: <m1@x>\r\n", "x"), &[]);
+    let u2 = h.fake.add("INBOX", &msg_raw("二", "b@example.com", "Message-ID: <m2@x>\r\n", "x"), &[]);
+    h.fake.add("INBOX", &msg_raw("三", "c@example.com", "Message-ID: <m3@x>\r\n", "x"), &["\\Seen"]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let inbox = MailboxRef::Role { role: FolderRole::Inbox, account_id: None };
+    let n = h.engine.mark_all_read(inbox.clone(), None).unwrap();
+    assert_eq!(n, 2, "只标记视图里的未读邮件");
+    assert!(inbox_ids(&h).iter().all(|m| m.seen), "本地应立即全部已读");
+    let fake = h.fake.clone();
+    assert!(
+        wait_until(|| fake.flags("INBOX", u1).contains("\\Seen") && fake.flags("INBOX", u2).contains("\\Seen"), 10).await,
+        "服务器没有收到已读标记"
+    );
+    assert_eq!(h.engine.mark_all_read(inbox, None).unwrap(), 0, "没有未读时返回 0");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn snooze_returns_to_inbox_unread() {
     let h = setup().await;
     let uid = h.fake.add("INBOX", &msg_raw("稍后看", "a@example.com", "Message-ID: <s1@x>\r\n", "x"), &["\\Seen"]);
@@ -1012,6 +466,37 @@ async fn threads_merge_replies_and_search_chinese() {
     assert!(thread[0].html.as_deref().unwrap_or("").contains("起始"));
 }
 
+/// 列表行的会话封数只算当前视图：废纸篓、草稿箱里的同会话邮件不能算进收件箱的「N 封」。
+#[tokio::test(flavor = "multi_thread")]
+async fn thread_count_ignores_messages_outside_the_view() {
+    let h = setup().await;
+    h.fake.add("INBOX", &msg_raw("账单", "a@example.com", "Message-ID: <c0@x>\r\n", "第一封"), &[]);
+    h.fake.add(
+        "INBOX",
+        &msg_raw("Re: 账单", "b@example.com", "Message-ID: <c1@x>\r\nIn-Reply-To: <c0@x>\r\nReferences: <c0@x>\r\n", "回复"),
+        &[],
+    );
+    // 同一会话在废纸篓和草稿箱里还有邮件（真实账号常见：删掉的回复、写了一半的草稿）
+    h.fake.add(
+        "Deleted Messages",
+        &msg_raw("Re: 账单", "a@example.com", "Message-ID: <c2@x>\r\nIn-Reply-To: <c0@x>\r\nReferences: <c0@x>\r\n", "删掉的"),
+        &[],
+    );
+    h.fake.add(
+        "Drafts",
+        &msg_raw("Re: 账单", "a@example.com", "Message-ID: <c3@x>\r\nIn-Reply-To: <c0@x>\r\nReferences: <c0@x>\r\n", "草稿"),
+        &[],
+    );
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let inbox = h.engine.list_messages(&inbox_query(false)).unwrap();
+    assert_eq!(inbox.total, 2);
+    assert!(
+        inbox.items.iter().all(|m| m.thread_count == 2),
+        "收件箱只有 2 封，不应该把废纸篓/草稿箱里的算进来：{:?}",
+        inbox.items.iter().map(|m| m.thread_count).collect::<Vec<_>>()
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn open_message_downloads_body_and_sanitizes_html() {
     let h = setup().await;
@@ -1029,13 +514,36 @@ async fn open_message_downloads_body_and_sanitizes_html() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn draft_saved_to_server_drafts_folder() {
+async fn draft_is_saved_locally_and_appears_in_drafts_list() {
     let h = setup().await;
-    let draft = Draft { account_id: h.account.id.clone(), subject: "草稿".into(), html: "<p>草稿内容</p>".into(), to: vec![Address { name: None, email: "x@example.com".into() }], ..Default::default() };
+    let draft = Draft {
+        account_id: h.account.id.clone(),
+        subject: "草稿".into(),
+        html: "<p>草稿内容</p>".into(),
+        to: vec![Address { name: None, email: "x@example.com".into() }],
+        ..Default::default()
+    };
     let id = h.engine.save_draft(draft).unwrap();
-    let fake = h.fake.clone();
-    assert!(wait_until(|| fake.uids("Drafts").len() == 1, 10).await, "草稿未 APPEND 到草稿箱");
+    // 草稿只存本地：不连服务器，列表立即能读到
+    let q = ListQuery {
+        mailbox: MailboxRef::Role { role: FolderRole::Drafts, account_id: Some(h.account.id.clone()) },
+        search: None,
+        unread_only: false,
+        offset: 0,
+        limit: 10,
+        threaded: false,
+    };
+    let list = h.engine.list_messages(&q).unwrap();
+    assert_eq!(list.total, 1, "保存后草稿应立即出现在草稿箱列表");
+    assert_eq!(list.items[0].id, format!("local:{id}"));
+    assert_eq!(list.items[0].subject, "草稿");
+    assert_eq!(list.items[0].to[0].email, "x@example.com");
+    let detail = h.engine.get_message(&list.items[0].id).await.unwrap();
+    assert_eq!(detail.summary.subject, "草稿");
+    assert!(detail.html.unwrap().contains("草稿内容"));
+    assert!(h.fake.uids("Drafts").is_empty(), "草稿不应再上传到服务器");
     h.engine.delete_draft(&id).unwrap();
+    assert_eq!(h.engine.list_messages(&q).unwrap().total, 0, "删除后草稿立即消失");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1078,6 +586,359 @@ async fn archive_creates_missing_archive_folder() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn archive_uses_archive_folder_hidden_from_list() {
+    let h = setup().await;
+    let fake = h.fake.clone();
+    {
+        let mut st = fake.state.lock().unwrap();
+        // QQ 邮箱关闭「收取我的文件夹」后：服务器上有「归档」，但 LIST 不返回它
+        st.folders.remove("Archive");
+        st.folders.insert("&X1JoYw-".into(), FFolder { attrs: vec![], uidvalidity: 3000, uidnext: 1, msgs: vec![] });
+    }
+    fake.hide("&X1JoYw-");
+    fake.collide_on_create();
+    let a = fake.add("INBOX", &msg_raw("隐藏归档", "a@example.com", "Message-ID: <h1@x>\r\n", "x"), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert!(h.engine.list_folders(Some(&h.account.id)).unwrap().iter().all(|f| f.role != FolderRole::Archive), "LIST 看不见，本地不应有归档");
+    let id = inbox_ids(&h).iter().find(|m| m.subject == "隐藏归档").unwrap().id.clone();
+    h.engine.archive(vec![id]).await.unwrap();
+    assert!(
+        wait_until(|| fake.state.lock().unwrap().folders.get("&X1JoYw-").map(|f| f.msgs.len() == 1).unwrap_or(false) && !fake.uids("INBOX").contains(&a), 10).await,
+        "应探测到 LIST 看不见的「归档」并移入"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_falls_back_to_ascii_name_when_archive_folder_is_not_selectable() {
+    let h = setup().await;
+    let fake = h.fake.clone();
+    {
+        let mut st = fake.state.lock().unwrap();
+        st.folders.remove("Archive");
+        st.folders.insert("&X1JoYw-".into(), FFolder { attrs: vec![], uidvalidity: 3000, uidnext: 1, msgs: vec![] });
+    }
+    fake.hide("&X1JoYw-");
+    fake.deny_select("&X1JoYw-");
+    fake.collide_on_create();
+    let a = fake.add("INBOX", &msg_raw("换个归档夹", "a@example.com", "Message-ID: <h2@x>\r\n", "x"), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let id = inbox_ids(&h).iter().find(|m| m.subject == "换个归档夹").unwrap().id.clone();
+    h.engine.archive(vec![id]).await.unwrap();
+    assert!(
+        wait_until(|| fake.state.lock().unwrap().folders.get("Archive").map(|f| f.msgs.len() == 1).unwrap_or(false) && !fake.uids("INBOX").contains(&a), 10).await,
+        "「归档」不可选时应创建并使用 Archive"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_reports_actionable_error_when_no_folder_is_usable() {
+    let h = setup().await;
+    let fake = h.fake.clone();
+    {
+        let mut st = fake.state.lock().unwrap();
+        st.folders.remove("Archive");
+        st.folders.insert("&X1JoYw-".into(), FFolder { attrs: vec![], uidvalidity: 3000, uidnext: 1, msgs: vec![] });
+        st.folders.insert("Archive".into(), FFolder { attrs: vec![], uidvalidity: 3001, uidnext: 1, msgs: vec![] });
+    }
+    fake.hide("&X1JoYw-");
+    fake.hide("Archive");
+    fake.deny_select("&X1JoYw-");
+    fake.deny_select("Archive");
+    // 最后兜底的独特名字也不可选（模拟服务器拒绝一切新文件夹）
+    fake.deny_select("100mail&X1JoYw-");
+    fake.deny_select("100mail-Archive");
+    fake.collide_on_create();
+    fake.add("INBOX", &msg_raw("都不可用", "a@example.com", "Message-ID: <h3@x>\r\n", "x"), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let id = inbox_ids(&h).iter().find(|m| m.subject == "都不可用").unwrap().id.clone();
+    let err = h.engine.archive(vec![id]).await.unwrap_err().to_string();
+    assert!(err.contains("归档失败"), "{err}");
+    assert!(err.contains("收取我的文件夹"), "应给出可操作的提示：{err}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_probes_hidden_archive_under_noselect_parent() {
+    let h = setup().await;
+    let fake = h.fake.clone();
+    {
+        let mut st = fake.state.lock().unwrap();
+        st.folders.remove("Archive");
+        // QQ 关闭「收取我的文件夹」：用户文件夹都在不可选的「其他文件夹」下，LIST 不返回子文件夹
+        st.folders.insert(
+            "&UXZO1mWHTvZZOQ-".into(),
+            FFolder { attrs: vec!["Noselect"], uidvalidity: 2999, uidnext: 1, msgs: vec![] },
+        );
+        st.folders.insert(
+            "&UXZO1mWHTvZZOQ-/&X1JoYw-".into(),
+            FFolder { attrs: vec![], uidvalidity: 3000, uidnext: 1, msgs: vec![] },
+        );
+        // 顶部同名的「归档」「Archive」存在但不可见、不可选，CREATE 也返回 ALREADYEXISTS
+        st.folders.insert("&X1JoYw-".into(), FFolder { attrs: vec![], uidvalidity: 3001, uidnext: 1, msgs: vec![] });
+        st.folders.insert("Archive".into(), FFolder { attrs: vec![], uidvalidity: 3002, uidnext: 1, msgs: vec![] });
+    }
+    for p in ["&UXZO1mWHTvZZOQ-/&X1JoYw-", "&X1JoYw-", "Archive"] {
+        fake.hide(p);
+    }
+    fake.deny_select("&X1JoYw-");
+    fake.deny_select("Archive");
+    fake.collide_on_create();
+    let a = fake.add("INBOX", &msg_raw("父文件夹下的归档", "a@example.com", "Message-ID: <h4@x>\r\n", "x"), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let id = inbox_ids(&h).iter().find(|m| m.subject == "父文件夹下的归档").unwrap().id.clone();
+    h.engine.archive(vec![id]).await.unwrap();
+    let fake2 = fake.clone();
+    assert!(
+        wait_until(|| fake2.state.lock().unwrap().folders.get("&UXZO1mWHTvZZOQ-/&X1JoYw-").map(|f| f.msgs.len() == 1).unwrap_or(false) && !fake2.uids("INBOX").contains(&a), 10).await,
+        "应探测到「其他文件夹」下 LIST 看不见的「归档」并移入"
+    );
+    let folders = h.engine.list_folders(Some(&h.account.id)).unwrap();
+    assert!(
+        folders.iter().any(|f| f.role == FolderRole::Archive && f.path == "&UXZO1mWHTvZZOQ-/&X1JoYw-"),
+        "本地应记下探测到的归档路径：{folders:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sync_keeps_archive_folder_hidden_from_list() {
+    let h = setup().await;
+    let fake = h.fake.clone();
+    {
+        let mut st = fake.state.lock().unwrap();
+        st.folders.remove("Archive");
+        st.folders.insert("&X1JoYw-".into(), FFolder { attrs: vec![], uidvalidity: 3000, uidnext: 1, msgs: vec![] });
+    }
+    fake.hide("&X1JoYw-");
+    fake.deny_select("&X1JoYw-");
+    fake.collide_on_create();
+    fake.add("INBOX", &msg_raw("归档后同步", "a@example.com", "Message-ID: <h5@x>\r\n", "x"), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let id = inbox_ids(&h).iter().find(|m| m.subject == "归档后同步").unwrap().id.clone();
+    h.engine.archive(vec![id]).await.unwrap();
+    let fake2 = fake.clone();
+    assert!(
+        wait_until(|| fake2.state.lock().unwrap().folders.get("Archive").map(|f| f.msgs.len() == 1).unwrap_or(false), 10).await,
+        "归档应移入新建的 Archive"
+    );
+    assert!(
+        h.engine.list_folders(Some(&h.account.id)).unwrap().iter().any(|f| f.role == FolderRole::Archive && f.path == "Archive"),
+        "归档后应有本地 Archive 文件夹"
+    );
+    // QQ 新建的文件夹随即对 LIST 不可见；同步不能把本地归档文件夹（和里面的邮件）删掉
+    fake.hide("Archive");
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let folders = h.engine.list_folders(Some(&h.account.id)).unwrap();
+    assert!(
+        folders.iter().any(|f| f.role == FolderRole::Archive && f.path == "Archive"),
+        "同步不应删掉 LIST 看不见的归档文件夹：{folders:?}"
+    );
+}
+
+/// QQ 开启「收取我的文件夹」后，「其他文件夹/已归档」（QQ 网页版自带的归档）会出现在 LIST 里：
+/// 应优先用它，而不是再建一个「归档」。
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_prefers_qq_archived_folder_when_visible() {
+    let h = setup().await;
+    let fake = h.fake.clone();
+    {
+        let mut st = fake.state.lock().unwrap();
+        st.folders.remove("Archive");
+        st.folders.insert(
+            "&UXZO1mWHTvZZOQ-".into(),
+            FFolder { attrs: vec!["Noselect", "HasChildren"], uidvalidity: 2999, uidnext: 1, msgs: vec![] },
+        );
+        st.folders.insert(
+            "&UXZO1mWHTvZZOQ-/&XfJfUmhj-".into(),
+            FFolder { attrs: vec![], uidvalidity: 3000, uidnext: 1, msgs: vec![] },
+        );
+    }
+    let a = fake.add("INBOX", &msg_raw("QQ 归档", "a@example.com", "Message-ID: <hq@x>\r\n", "x"), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let id = inbox_ids(&h).iter().find(|m| m.subject == "QQ 归档").unwrap().id.clone();
+    let res = h.engine.archive(vec![id]).await.unwrap();
+    assert_eq!(res.moved, 1);
+    assert!(
+        fake.state.lock().unwrap().folders.get("&UXZO1mWHTvZZOQ-/&XfJfUmhj-").map(|f| f.msgs.len() == 1).unwrap_or(false)
+            && !fake.uids("INBOX").contains(&a),
+        "应把邮件移进 QQ 的「已归档」，而不是再建「归档」"
+    );
+    assert!(
+        !fake.state.lock().unwrap().folders.contains_key("&X1JoYw-"),
+        "已有可用归档文件夹时不应新建"
+    );
+}
+
+/// 服务器把用户文件夹藏起来（QQ 关闭「收取我的文件夹」/ 文件夹区域加锁）：广告 HasChildren、
+/// 一个子文件夹都不返回。这时 CREATE 会假装成功但实际用不了，应该直接报可操作的原因，
+/// 不能再往账号里塞空文件夹。
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_locked_custom_folders_reports_without_creating() {
+    let h = setup().await;
+    let fake = h.fake.clone();
+    {
+        let mut st = fake.state.lock().unwrap();
+        st.folders.remove("Archive");
+        st.folders.insert(
+            "&UXZO1mWHTvZZOQ-".into(),
+            FFolder { attrs: vec!["Noselect", "HasChildren"], uidvalidity: 2999, uidnext: 1, msgs: vec![] },
+        );
+    }
+    let a = fake.add("INBOX", &msg_raw("锁住的文件夹", "a@example.com", "Message-ID: <h6@x>\r\n", "x"), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let id = inbox_ids(&h).iter().find(|m| m.subject == "锁住的文件夹").unwrap().id.clone();
+    let err = h.engine.archive(vec![id]).await.unwrap_err().to_string();
+    assert!(err.contains("自定义文件夹"), "应说明服务器不允许自定义文件夹：{err}");
+    assert!(err.contains("收取我的文件夹"), "应给出可操作的位置：{err}");
+    assert!(
+        !fake.state.lock().unwrap().folders.contains_key("100mail&X1JoYw-"),
+        "服务器把文件夹藏起来时不应再尝试创建，避免留下用不了的文件夹"
+    );
+    assert!(fake.uids("INBOX").contains(&a), "归档失败时邮件应留在收件箱");
+}
+
+/// 本地记录的归档文件夹可能已经过期（QQ 关闭「收取我的文件夹」时 CREATE 会假装成功，
+/// 记下的路径下一条连接就失效）：归档前要拿服务器核对，过期就重新找，不能一直用它。
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_revalidates_stale_local_archive_folder() {
+    let h = setup().await;
+    let fake = h.fake.clone();
+    {
+        let mut st = fake.state.lock().unwrap();
+        st.folders.remove("Archive");
+        st.folders.insert("&X1JoYw-".into(), FFolder { attrs: vec![], uidvalidity: 3000, uidnext: 1, msgs: vec![] });
+    }
+    fake.hide("&X1JoYw-");
+    // 第一次归档：服务器隐藏「归档」，但 SELECT 能选中，本地记下它
+    fake.add("INBOX", &msg_raw("第一封", "a@example.com", "Message-ID: <h7@x>\r\n", "x"), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let first = inbox_ids(&h).iter().find(|m| m.subject == "第一封").unwrap().id.clone();
+    h.engine.archive(vec![first]).await.unwrap();
+    assert!(
+        h.engine.list_folders(Some(&h.account.id)).unwrap().iter().any(|f| f.role == FolderRole::Archive && f.path == "&X1JoYw-"),
+        "第一次归档后应记下隐藏的归档文件夹"
+    );
+    // 之后这个文件夹失效（QQ 那种「下一条连接就选不中」）
+    fake.deny_select("&X1JoYw-");
+    fake.add("INBOX", &msg_raw("第二封", "a@example.com", "Message-ID: <h8@x>\r\n", "x"), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let second = inbox_ids(&h).iter().find(|m| m.subject == "第二封").unwrap().id.clone();
+    let res = h.engine.archive(vec![second]).await.unwrap();
+    assert_eq!(res.moved, 1, "过期的归档路径应被清掉并重新创建可用的文件夹");
+    let folders = h.engine.list_folders(Some(&h.account.id)).unwrap();
+    assert!(
+        folders.iter().any(|f| f.role == FolderRole::Archive && f.path == "Archive"),
+        "应改用新建的 Archive，而不是继续用失效的路径：{folders:?}"
+    );
+    assert!(
+        !folders.iter().any(|f| f.role == FolderRole::Archive && f.path == "&X1JoYw-"),
+        "失效的归档路径不应留在本地：{folders:?}"
+    );
+}
+
+/// 远程移动失败时 archive 不能报成功：前端不该出现「已归档 N 封」+报错同时显示。
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_reports_zero_when_remote_move_fails() {
+    let h = setup().await;
+    let fake = h.fake.clone();
+    fake.add("INBOX", &msg_raw("移动失败", "a@example.com", "Message-ID: <h9@x>\r\n", "x"), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let id = inbox_ids(&h).iter().find(|m| m.subject == "移动失败").unwrap().id.clone();
+    fake.fail_moves(true);
+    let res = h.engine.archive(vec![id.clone()]).await.unwrap();
+    assert_eq!(res.moved, 0, "服务器拒绝移动时不能报已归档");
+    assert!(res.undo_token.is_none(), "没有移动成功的邮件时不应有撤销入口");
+    assert!(inbox_ids(&h).iter().any(|m| m.id == id), "移动失败后邮件应回滚到收件箱列表");
+}
+
+/// 足够宽的日期范围（从 1970 年到现在之后一天）：测试邮件的 Date 头是 2026 年 6 月，占位是现在发的。
+fn all_time() -> DateRange {
+    DateRange { after: Some(0), before: Some(mail_core::now_ms() + 86_400_000), skip_pinned: false }
+}
+
+/// 服务器上已经不存在的邮件（别的客户端删了/移走了，本地还没同步）：腾讯企业邮 / QQ 会让整条 UID MOVE 报 `Mails not exist`。
+/// 按日期归档不能因此整批失败：不存在的那封视为已经没了，其余照常归档，也不计入「已归档」数量。
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_by_date_treats_messages_gone_from_server_as_gone() {
+    let h = setup().await;
+    let fake = h.fake.clone();
+    let a = fake.add("INBOX", &msg_raw("还在一", "a@example.com", "Message-ID: <g1@x>\r\n", "x"), &[]);
+    let b = fake.add("INBOX", &msg_raw("已被删除", "b@example.com", "Message-ID: <g2@x>\r\n", "x"), &[]);
+    let c = fake.add("INBOX", &msg_raw("还在二", "c@example.com", "Message-ID: <g3@x>\r\n", "x"), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    // 本地还记着 b，服务器上已经没有了
+    fake.remove("INBOX", b);
+    fake.reject_missing_uids(true);
+    let res = h.engine.archive_by_date(&unified_inbox(), &all_time()).await.unwrap();
+    assert_eq!(res.moved, 2, "已经不在服务器上的那封不算已归档，其余两封照常归档");
+    assert!(wait_until(|| fake.uids("Archive").len() == 2 && !fake.uids("INBOX").contains(&a) && !fake.uids("INBOX").contains(&c), 10).await, "归档未到服务器");
+    assert!(!h.events.0.lock().unwrap().iter().any(|e| matches!(e, Event::OpFailed(_))), "不应报操作失败");
+    let engine = h.engine.clone();
+    assert!(wait_until(|| engine.list_messages(&inbox_query(false)).map(|l| l.total == 0).unwrap_or(false), 10).await, "本地收件箱应清空");
+}
+
+/// 「已发送」里的本地占位（UID 是本地伪造的，服务器上没有）不能拖累同一日期范围里的其他邮件：
+/// 占位不参与按日期统计与归档，留在已发送里，等服务器副本同步回来再接替。
+/// 用 163 账号：服务器自己保存已发送副本，客户端不 APPEND，占位才会一直留着。
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_by_date_ignores_local_sent_placeholders() {
+    let fake = Fake::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let events = Arc::new(Collect::default());
+    let engine = Engine::with_store(
+        Store::open_in_memory().unwrap(),
+        dir.path().join("attachments"),
+        Arc::new(MemSecrets::default()),
+        events.clone(),
+    )
+    .unwrap();
+    let acc = engine
+        .add_account(
+            NewAccount {
+                email: "tester@163.com".into(),
+                display_name: "163".into(),
+                username: USER.into(),
+                imap: fake.account(true),
+                smtp: fake.account(false),
+            },
+            PASS.into(),
+        )
+        .await
+        .expect("添加 163 账号");
+    let a = fake.add("INBOX", &msg_raw("收件一", "a@example.com", "Message-ID: <ph1@x>\r\n", "x"), &[]);
+    engine.sync_account(&acc.id).await.unwrap();
+    engine.start();
+    let draft = Draft {
+        account_id: acc.id.clone(),
+        to: vec![Address { name: None, email: "to@example.com".into() }],
+        subject: "已发送占位".into(),
+        html: "<p>占位</p>".into(),
+        text: Some("占位".into()),
+        ..Default::default()
+    };
+    engine.send(draft, Some(mail_core::now_ms())).unwrap();
+    assert!(wait_until(|| !fake.sent().is_empty(), 15).await, "未通过 SMTP 发出");
+    // 服务器还没保存副本：「已发送」里只有本地占位
+    let sent_q = ListQuery {
+        mailbox: MailboxRef::Folder { folder_id: folder_id(&acc, "Sent Messages") },
+        search: None,
+        unread_only: false,
+        offset: 0,
+        limit: 10,
+        threaded: false,
+    };
+    let e2 = engine.clone();
+    let q = sent_q.clone();
+    assert!(wait_until(|| e2.list_messages(&q).map(|l| l.total == 1).unwrap_or(false), 5).await, "占位应已在已发送里");
+    fake.reject_missing_uids(true);
+    let everything = MailboxRef::Everything { account_id: None };
+    assert_eq!(engine.count_by_date(&everything, &all_time()).unwrap().count, 1, "统计只算收件一，不计本地占位");
+    let res = engine.archive_by_date(&everything, &all_time()).await.unwrap();
+    assert_eq!(res.moved, 1, "只归档服务器上的收件一");
+    assert!(wait_until(|| fake.uids("Archive").len() == 1 && !fake.uids("INBOX").contains(&a), 10).await, "归档未到服务器");
+    assert!(!events.0.lock().unwrap().iter().any(|e| matches!(e, Event::OpFailed(_))), "占位不应导致「Mails not exist」失败");
+    assert_eq!(engine.list_messages(&sent_q).unwrap().total, 1, "占位保留在已发送里");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cancel_emits_cancelled_not_failed() {
     let h = setup().await;
     let draft = Draft {
@@ -1097,17 +958,24 @@ async fn cancel_emits_cancelled_not_failed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn resave_draft_replaces_server_copy() {
+async fn resaving_draft_updates_the_same_local_record() {
     let h = setup().await;
     let first = Draft { account_id: h.account.id.clone(), subject: "草稿版本一".into(), html: "<p>1</p>".into(), ..Default::default() };
     let id = h.engine.save_draft(first).unwrap();
     let second = Draft { id: Some(id.clone()), account_id: h.account.id.clone(), subject: "草稿版本二".into(), html: "<p>2</p>".into(), ..Default::default() };
     h.engine.save_draft(second).unwrap();
-    let fake = h.fake.clone();
-    assert!(wait_until(|| fake.state.lock().unwrap().folders["Drafts"].msgs.len() == 1, 10).await, "草稿未到服务器");
-    // 两次保存都完成后，草稿箱仍只有一份
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert_eq!(h.fake.state.lock().unwrap().folders["Drafts"].msgs.len(), 1, "旧版本草稿没有被替换");
+    let q = ListQuery {
+        mailbox: MailboxRef::Role { role: FolderRole::Drafts, account_id: Some(h.account.id.clone()) },
+        search: None,
+        unread_only: false,
+        offset: 0,
+        limit: 10,
+        threaded: false,
+    };
+    let list = h.engine.list_messages(&q).unwrap();
+    assert_eq!(list.total, 1, "同一草稿 id 重复保存仍应只有一条");
+    assert_eq!(list.items[0].subject, "草稿版本二");
+    assert!(h.fake.uids("Drafts").is_empty(), "草稿不应上传服务器");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2289,7 +2157,7 @@ async fn cli_access_levels_and_end_to_end() {
     let inbox = list_inbox(&s).unwrap();
     assert_eq!(inbox.items.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(), vec!["周报"]);
 
-    // 6. 可发送：真正经 SMTP 发出（假服务器收到），进入已发送；草稿进入服务器草稿箱；回复带引用
+    // 6. 可发送：真正经 SMTP 发出（假服务器收到），进入已发送；草稿只存本地；回复带引用
     let s = cli_session(dir.path(), secrets.clone(), grant(vec![acc.id.clone()], CliLevel::Send));
     let c = Compose {
         from: acc.email.clone(),
@@ -2309,10 +2177,7 @@ async fn cli_access_levels_and_end_to_end() {
     let out = s.send(&c, true).await.unwrap();
     assert!(!out.sent);
     assert!(out.draft_id.is_some());
-    assert_eq!(fake.uids("Drafts").len(), 1, "草稿没有进入服务器草稿箱");
-    let draft_uid = fake.uids("Drafts")[0];
-    let dflags = fake.flags("Drafts", draft_uid);
-    assert!(dflags.contains("\\Draft") && dflags.contains("\\Seen"), "草稿标志不对：{dflags:?}");
+    assert!(fake.uids("Drafts").is_empty(), "草稿只存本地，不应上传服务器草稿箱");
     let weekly_reply = s.reply(&weekly, false, "收到，谢谢。", false).await.unwrap();
     assert!(weekly_reply.sent);
     assert_eq!(fake.sent().len(), 2);

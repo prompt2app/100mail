@@ -1,6 +1,10 @@
 {
   "app.name": "百邮",
   "app.about": "关于百邮",
+  "about.tagline": "开源、本地优先的邮件客户端",
+  "about.website": "官网",
+  "about.source": "源代码",
+  "about.license": "AGPL-3.0 开源许可",
   "app.check-update": "检查更新…",
   "app.diagnostics": "诊断信息",
   "app.settings": "设置…",

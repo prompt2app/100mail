@@ -1,6 +1,6 @@
 [package]
 name = "mail-core"
-version = "0.1.1"
+version = "0.1.11"
 description = "100mail (百邮) mail engine: IMAP/SMTP, MIME, SQLite storage and sync, no Tauri dependency"
 edition = "2021"
 license = "AGPL-3.0-only"
@@ -36,6 +36,10 @@ keyring = { version = "3", features = ["apple-native", "windows-native"], option
 
 [features]
 vault-store = ["dep:keyring"]
+
+[[example]]
+name = "probe_folders"
+required-features = ["vault-store"]
 
 [dev-dependencies]
 tempfile = "3"

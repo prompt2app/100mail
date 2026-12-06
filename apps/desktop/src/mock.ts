@@ -1392,6 +1392,15 @@ export async function mockInvoke(cmd: string, args: Args = {}): Promise<unknown>
       notifyChanged(ids);
       return undefined;
     }
+    case "mark_all_read": {
+      const mailbox = args.mailbox as MailboxRef;
+      const search = (args.search as string | undefined)?.trim();
+      let pool = messages.filter((m) => inMailbox(m, mailbox) && !m.seen);
+      if (search) pool = pool.filter((m) => matchSearch(m, search));
+      for (const m of pool) m.seen = true;
+      notifyChanged(pool.map((m) => m.id));
+      return pool.length;
+    }
     case "set_flagged": {
       const ids = args.messageIds as Id[];
       for (const id of ids) {

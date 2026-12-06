@@ -1,6 +1,10 @@
 {
   "app.name": "100mail",
   "app.about": "About 100mail",
+  "about.tagline": "Open-source, local-first email client",
+  "about.website": "Website",
+  "about.source": "Source code",
+  "about.license": "Licensed under AGPL-3.0",
   "app.check-update": "Check for Updates…",
   "app.diagnostics": "Diagnostics",
   "app.settings": "Settings…",

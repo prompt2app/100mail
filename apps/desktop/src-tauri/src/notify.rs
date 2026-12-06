@@ -7,6 +7,7 @@
 //!   其它情况（开发模式的裸可执行文件、Windows/Linux）退回 tauri-plugin-notification，主题放正文第一行。
 
 use mail_core::model::{Address, MessageSummary, NewMailEvent, NEW_MAIL_ITEMS};
+use serde::Serialize;
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 
@@ -15,6 +16,23 @@ use tauri_plugin_notification::NotificationExt;
 const SNIPPET_LINE_CHARS: usize = 60;
 /// 摘要最多几行，超出的末尾加省略号。
 const SNIPPET_LINES: usize = 2;
+/// 点击系统通知后发给前端的事件名（前端据此切到邮件所在视图并打开正文）。
+const OPEN_MESSAGE_EVENT: &str = "mail://open-message";
+
+/// 一条通知点击后要打开的邮件。合并通知（「另外 N 封」）没有对应的单封邮件，为 None。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenTarget {
+    pub account_id: String,
+    pub message_id: String,
+}
+
+/// 发给前端的「打开邮件」事件载荷。
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenMessagePayload {
+    pub account_id: String,
+    pub message_id: String,
+}
 
 /// 一条待发送的系统通知（纯数据，与平台无关）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +41,8 @@ pub struct Banner {
     /// 副标题（主题）；合并通知没有副标题时为空串。
     pub subtitle: String,
     pub body: String,
+    /// 点击后打开的邮件；合并通知为 None（点击只把主窗口叫到前面）。
+    pub target: Option<OpenTarget>,
 }
 
 impl Banner {
@@ -87,6 +107,7 @@ pub fn banner_of(m: &MessageSummary, lang: &str) -> Banner {
         title: sender_label(&m.from, lang),
         subtitle: subject_label(&m.subject, lang),
         body: preview_lines(&m.snippet),
+        target: Some(OpenTarget { account_id: m.account_id.clone(), message_id: m.id.clone() }),
     }
 }
 
@@ -106,6 +127,7 @@ pub fn plan_banners(ev: &NewMailEvent, lang: &str) -> Vec<Banner> {
             title: crate::menu::text(lang, "notify.title"),
             subtitle: String::new(),
             body: crate::menu::text_with(lang, "notify.more", &[("n", &rest.to_string())]),
+            target: None,
         });
     }
     out
@@ -129,7 +151,12 @@ pub fn notify_new_mail(app: &AppHandle, ev: &NewMailEvent) {
 
 /// 自测用：发一条测试横幅。
 pub fn test_banner(app: &AppHandle) {
-    let b = Banner { title: "百邮 测试".into(), subtitle: "这是一条测试通知".into(), body: "如果你看到它，说明系统通知正常。".into() };
+    let b = Banner {
+        title: "百邮 测试".into(),
+        subtitle: "这是一条测试通知".into(),
+        body: "如果你看到它，说明系统通知正常。".into(),
+        target: None,
+    };
     tracing::info!("测试通知（通道：{}）", backend_name());
     deliver(app, &b);
 }
@@ -181,13 +208,13 @@ fn plugin_deliver(app: &AppHandle, b: &Banner) {
     }
 }
 
-/// 启动时调用一次。macOS 打包后：注册前台也展示横幅的代理；通知开着则请求一次授权（系统弹窗只出现一次）。
+/// 启动时调用一次。macOS 打包后：注册前台也展示横幅、处理点击的代理；通知开着则请求一次授权（系统弹窗只出现一次）。
 #[cfg(target_os = "macos")]
-pub fn init(notifications_on: bool) {
+pub fn init(app: &AppHandle, notifications_on: bool) {
     if !mac::is_bundled() {
         return;
     }
-    mac::install_delegate();
+    mac::install_delegate(app.clone());
     if notifications_on {
         let rx = mac::start_authorization();
         tauri::async_runtime::spawn(async move {
@@ -202,7 +229,7 @@ pub fn init(notifications_on: bool) {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn init(_notifications_on: bool) {}
+pub fn init(_app: &AppHandle, _notifications_on: bool) {}
 
 /// 设置里打开「新邮件通知」时调用：返回是否可以发送通知。
 /// macOS 打包后向系统请求授权；其它情况桌面端不需要授权，直接返回 true。
@@ -224,9 +251,20 @@ pub async fn request_permission() -> bool {
     true
 }
 
+/// 通知请求的 identifier 里带着点击要打开的邮件：`<uuid>|<账号 id>|<邮件 id>`；合并通知只有 uuid。
+/// 解析失败（或没有邮件部分）返回 None。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn parse_request_id(id: &str) -> Option<OpenTarget> {
+    let mut parts = id.splitn(3, '|');
+    let _uuid = parts.next()?;
+    let account_id = parts.next().filter(|s| !s.is_empty())?;
+    let message_id = parts.next().filter(|s| !s.is_empty())?;
+    Some(OpenTarget { account_id: account_id.to_string(), message_id: message_id.to_string() })
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::sync::Mutex;
+    use std::sync::{Mutex, OnceLock};
 
     use block2::RcBlock;
     use objc2::rc::Retained;
@@ -235,11 +273,16 @@ mod mac {
     use objc2_foundation::{NSBundle, NSError, NSObject, NSObjectProtocol, NSString};
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
-        UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationSound,
+        UNNotificationDefaultActionIdentifier, UNNotificationPresentationOptions,
+        UNNotificationRequest, UNNotificationResponse, UNNotificationSound,
         UNUserNotificationCenter, UNUserNotificationCenterDelegate,
     };
+    use tauri::{AppHandle, Emitter};
 
-    use super::Banner;
+    use super::{parse_request_id, Banner, OpenMessagePayload, OPEN_MESSAGE_EVENT};
+
+    /// 代理回调里需要的应用句柄（点击通知时显示主窗口、发事件给前端）。启动时由 install_delegate 设置一次。
+    static APP: OnceLock<AppHandle> = OnceLock::new();
 
     /// 只有以 .app 形式运行（打包后）才能用 UNUserNotificationCenter；
     /// 裸可执行文件（pnpm tauri dev）调用它会抛异常，所以先判断。
@@ -269,16 +312,65 @@ mod mac {
                     | UNNotificationPresentationOptions::List
                     | UNNotificationPresentationOptions::Sound,));
             }
+
+            // 用户点了通知：显示主窗口并让前端打开那封邮件。必须实现，否则系统收到点击后什么也不做。
+            #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+            #[allow(non_snake_case)] // 与 ObjC 选择子同名，必须保留
+            fn userNotificationCenter_didReceiveNotificationResponse_withCompletionHandler(
+                &self,
+                _center: &UNUserNotificationCenter,
+                response: &UNNotificationResponse,
+                completion_handler: &block2::DynBlock<dyn Fn()>,
+            ) {
+                handle_click(response);
+                completion_handler.call(());
+            }
         }
     );
 
+    /// 处理一次点击：只响应默认动作（点正文），「清除」等其它动作不动窗口。
+    fn handle_click(response: &UNNotificationResponse) {
+        let action = response.actionIdentifier().to_string();
+        let default_action = unsafe { UNNotificationDefaultActionIdentifier }.to_string();
+        if action != default_action {
+            tracing::info!("系统通知动作「{action}」不是点击正文，忽略");
+            return;
+        }
+        let Some(app) = APP.get() else {
+            tracing::warn!("系统通知被点击，但应用句柄还没就绪，无法打开邮件");
+            return;
+        };
+        let request_id = response.notification().request().identifier().to_string();
+        crate::show_main(app);
+        match parse_request_id(&request_id) {
+            Some(t) => {
+                tracing::info!("系统通知被点击：已显示主窗口，请前端打开账号 {} 的邮件 {}", t.account_id, t.message_id);
+                let payload = OpenMessagePayload { account_id: t.account_id, message_id: t.message_id };
+                if let Err(e) = app.emit(OPEN_MESSAGE_EVENT, payload) {
+                    tracing::warn!("打开邮件事件发送失败：{e}");
+                }
+            }
+            None => tracing::info!("系统通知被点击（合并通知，没有单封邮件），已显示主窗口"),
+        }
+    }
+
     /// 注册代理。UNUserNotificationCenter 只弱引用代理，这里故意泄漏一份，让它活到进程结束。
-    pub fn install_delegate() {
+    pub fn install_delegate(app: AppHandle) {
+        let _ = APP.set(app);
         let delegate: Retained<NotificationDelegate> = unsafe { msg_send![NotificationDelegate::alloc(), init] };
         let center = UNUserNotificationCenter::currentNotificationCenter();
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         std::mem::forget(delegate);
-        tracing::info!("通知中心代理已安装（前台也展示横幅）");
+        tracing::info!("通知中心代理已安装（前台也展示横幅，点击通知可打开邮件）");
+    }
+
+    /// 通知请求的 identifier：uuid（保证每条唯一），单封邮件的通知后面再带上账号 id 和邮件 id。
+    fn request_identifier(b: &Banner) -> String {
+        let uuid = uuid::Uuid::new_v4().to_string();
+        match &b.target {
+            Some(t) => format!("{uuid}|{}|{}", t.account_id, t.message_id),
+            None => uuid,
+        }
     }
 
     /// 发起授权请求，立即返回接收结果的 channel（不在 await 期间持有 ObjC block，保证 future 是 Send 的）。
@@ -310,7 +402,7 @@ mod mac {
         }
         content.setBody(&NSString::from_str(&b.body));
         content.setSound(Some(&UNNotificationSound::defaultSound()));
-        let id = NSString::from_str(&uuid::Uuid::new_v4().to_string());
+        let id = NSString::from_str(&request_identifier(b));
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
         let block = RcBlock::new(|err: *mut NSError| {
             if err.is_null() {
@@ -407,8 +499,32 @@ mod tests {
     fn plain_body_puts_subject_first() {
         let b = banner_of(&msg(None, "l@x.com", "主题A", "摘要B", 1), "zh");
         assert_eq!(b.plain_body(), "主题A\n摘要B");
-        let merged = Banner { title: crate::menu::text("zh", "notify.title").into(), subtitle: String::new(), body: "另外 2 封新邮件".into() };
+        let merged = Banner {
+            title: crate::menu::text("zh", "notify.title").into(),
+            subtitle: String::new(),
+            body: "另外 2 封新邮件".into(),
+            target: None,
+        };
         assert_eq!(merged.plain_body(), "另外 2 封新邮件");
+    }
+
+    #[test]
+    fn single_mail_banner_targets_its_account_and_message() {
+        let b = banner_of(&msg(None, "l@x.com", "主题", "摘要", 1), "zh");
+        assert_eq!(b.target, Some(OpenTarget { account_id: "acc".into(), message_id: "id-1".into() }));
+    }
+
+    #[test]
+    fn request_id_round_trips_the_target() {
+        let id = "0f8e-uuid|acc-1|id|with|bars";
+        assert_eq!(
+            parse_request_id(id),
+            Some(OpenTarget { account_id: "acc-1".into(), message_id: "id|with|bars".into() })
+        );
+        // 合并通知只有 uuid，没有可打开的邮件
+        assert_eq!(parse_request_id("0f8e-uuid"), None);
+        assert_eq!(parse_request_id("0f8e-uuid|acc-1|"), None);
+        assert_eq!(parse_request_id("0f8e-uuid||id-1"), None);
     }
 
     #[test]

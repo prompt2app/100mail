@@ -446,3 +446,57 @@
 :root[data-theme="dark"] .qr-pill:hover {
   background: #383b41;
 }
+
+/* 转发/回复会带上的签名与原文引用：只读预览。看不到引用时，转发会像「空白邮件」 */
+/* 引用预览默认收起：一行「显示引用内容」，点开才展开原文 */
+.qr-quote-toggle {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  border-top: 1px dashed var(--line);
+  background: none;
+  color: var(--faint);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.qr-quote-toggle:hover {
+  color: var(--text-2);
+  background: var(--hover);
+}
+
+.qr-quoted {
+  flex: 0 1 auto;
+  max-height: 38%;
+  overflow: auto;
+  padding: 8px 12px 10px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.qr-quoted blockquote {
+  margin: 4px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+}
+
+.qr-quoted img {
+  max-width: 100%;
+  height: auto;
+}
+
+.qr-quoted a {
+  color: var(--accent);
+}
+
+.qr-full .qr-quoted {
+  max-height: 32%;
+  padding: 10px 0 12px;
+}

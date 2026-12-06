@@ -2656,7 +2656,9 @@ kbd {
 }
 
 .toast {
-  pointer-events: auto;
+  /* 气泡本身不拦点击：它固定在右下角，会和「发送」「保存草稿」等按钮重叠，
+     盖住时点按钮要点到气泡上。只有撤销/重试/关闭这些按钮接收点击。 */
+  pointer-events: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2699,6 +2701,7 @@ kbd {
 }
 
 .toast-action {
+  pointer-events: auto;
   border: 0;
   background: transparent;
   color: var(--accent-strong);
@@ -2712,6 +2715,7 @@ kbd {
 }
 
 .toast-x {
+  pointer-events: auto;
   width: 20px;
   height: 20px;
   border: 0;

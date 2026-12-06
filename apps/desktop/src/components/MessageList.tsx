@@ -2,6 +2,7 @@ import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, u
 import type { Account, DateRange, Folder, Id, MessageSummary } from "../types";
 import { useT } from "../context";
 import { addressLabel, folderDisplayName, formatTime, groupMessages, avatarColor, initials } from "../utils";
+import { pressClick } from "../click";
 import { Icon, type IconName } from "./Icon";
 import { tipAttrs } from "./Tooltip";
 import { AccountPicker, SearchHome, pushRecentSearch } from "./SearchHome";
@@ -61,6 +62,8 @@ interface Props {
   onClearSelection: () => void;
   onBatch: (action: "archive" | "trash" | "read" | "unread" | "star" | "snooze", rect?: DOMRect) => void;
   onRefresh: () => void;
+  /** 当前视图里的未读邮件全部标为已读 */
+  onMarkAllRead: () => void;
   /** 按日期归档（分组「全部归档」或 ⋯ 菜单） */
   onArchiveRange: (req: DateArchiveRequest) => void;
   headerExtra?: ReactNode;
@@ -399,6 +402,9 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
                   <button role="menuitem" className="r2-menu-btn" onClick={() => { setMoreOpen(false); props.onRefresh(); }}>
                     {t("syncNow")}
                   </button>
+                  <button role="menuitem" className="r2-menu-btn" onClick={() => { setMoreOpen(false); props.onMarkAllRead(); }}>
+                    {t("markAllRead")}
+                  </button>
                   <div className="r2-menu-sep" />
                   <button role="menuitem" className="r2-menu-btn" aria-expanded={moreDateOpen} onClick={() => setMoreDateOpen((v) => !v)}>
                     {t("dateArchiveMenu")}
@@ -520,6 +526,8 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
               const isActive = props.activeId === m.id;
               const isSel = selected.has(m.id);
               const who = props.showRecipient && m.to[0] ? addressLabel(m.to[0]) : addressLabel(m.from);
+              // 草稿行显示收件人（没有就明确写“未填写”），不要退回成自己的名字
+              const draftWho = m.to[0] ? addressLabel(m.to[0]) : t("draftNoRecipient");
               const cls = ["row", isActive && "active", isSel && "selected", !m.seen && "unread", props.leaving.has(m.id) && "leaving"]
                 .filter(Boolean)
                 .join(" ");
@@ -528,8 +536,20 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
                   key={m.id}
                   className={cls}
                   style={{ top, height: rowH }}
-                  onClick={(e) => {
+                  // 按下即选中（和 macOS 原生列表一样），不等松开：输入框（如草稿编辑器）有焦点时，
+                  // 搜狗等输入法会扣住松开事件，等 click 就要点两次（见 click.ts）。
+                  // 用 mousedown 不用 pointerdown：松开被扣住时下一次按下不会触发 pointerdown（见 click.ts）
+                  onMouseDown={(e) => {
+                    if (e.button !== 0 || e.ctrlKey) return; // Ctrl+点按是右键菜单
+                    // 行里的按钮（悬停操作、勾选框、图钉）自己处理
+                    if (e.target instanceof Element && e.target.closest("button, .row-left, .row-check")) return;
                     if (modKey(e) || e.shiftKey || selecting) props.onRowClick(m, { shift: e.shiftKey, toggle: modKey(e) || !e.shiftKey });
+                    else props.onOpen(m);
+                  }}
+                  onClick={(e) => {
+                    // 鼠标点击已在按下时处理；这里只处理键盘 / 辅助功能触发的 click（detail 为 0）
+                    if (e.detail !== 0) return;
+                    if (selecting) props.onRowClick(m, { shift: false, toggle: true });
                     else props.onOpen(m);
                   }}
                   onContextMenu={(e) => {
@@ -543,13 +563,18 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
                 >
                   {/* 行最左侧：悬停时竖排 ✓ 归档 / ○ 已读未读 / 🗑 删除 */}
                   <div className="row-left" onClick={(e) => e.stopPropagation()}>
-                    <button className="hover-btn tri" {...tipAttrs(t("qArchive"), "E")} onClick={() => actions.archive(m)}>
-                      <Icon name="check" size={14} strokeWidth={2} />
-                    </button>
-                    <button className="hover-btn tri" {...tipAttrs(m.seen ? t("qMarkUnread") : t("qMarkRead"), "U")} onClick={() => actions.toggleRead(m)}>
-                      <Icon name="circle" size={14} strokeWidth={1.8} />
-                    </button>
-                    <button className="hover-btn tri" {...tipAttrs(t("qTrash"), "#")} onClick={() => actions.trash(m)}>
+                    {/* 草稿只支持删除：归档/已读对本地草稿没有意义 */}
+                    {!props.draftMode && (
+                      <>
+                        <button className="hover-btn tri" {...tipAttrs(t("qArchive"), "E")} {...pressClick(() => actions.archive(m))}>
+                          <Icon name="check" size={14} strokeWidth={2} />
+                        </button>
+                        <button className="hover-btn tri" {...tipAttrs(m.seen ? t("qMarkUnread") : t("qMarkRead"), "U")} {...pressClick(() => actions.toggleRead(m))}>
+                          <Icon name="circle" size={14} strokeWidth={1.8} />
+                        </button>
+                      </>
+                    )}
+                    <button className="hover-btn tri" {...tipAttrs(t("qTrash"), "#")} {...pressClick(() => actions.trash(m))}>
                       <Icon name="trash" size={14} strokeWidth={1.8} />
                     </button>
                   </div>
@@ -560,10 +585,20 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
                     <span className={`check${isSel ? " on" : ""}`}>{isSel && <Icon name="check" size={11} strokeWidth={3} />}</span>
                   </div>
                   {!m.seen && !props.draftMode && <span className="r15-unread" aria-hidden="true" />}
-                  {props.draftMode ? (
+                  {props.draftMode && !m.to[0] ? (
+                    // 还没填收件人的草稿：实心灰底铅笔，和收件箱的头像同样大小、同样实心
                     <span className="row-avatar draft-avatar" aria-hidden="true">
-                      <Icon name="draft" size={13} strokeWidth={1.8} />
+                      <Icon name="draft" size={14} strokeWidth={1.8} />
                     </span>
+                  ) : props.draftMode ? (
+                    // 草稿行和收件箱一样显示头像，只是换成收件人的
+                    <SenderAvatar
+                      className="row-avatar"
+                      email={m.to[0].email}
+                      initials={initials(draftWho)}
+                      color={avatarColor(m.to[0].email)}
+                      enabled={props.showSenderIcons !== false}
+                    />
                   ) : (
                     <SenderAvatar
                       className="row-avatar"
@@ -576,30 +611,20 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
                   <div className="row-main">
                     <div className="row-top">
                       <span className="row-from">
+                        {/* 草稿行和收件箱一样：第一行就是人名（收件人）。列表本身就是草稿箱，不再逐行写「草稿 ·」 */}
                         {props.draftMode ? (
-                          <span className="row-from-text">
-                            <span className="row-draft-tag">{t("draftLabel")}</span>
-                            <span className="row-draft-to">{t("toPrefix")} </span>
-                            {who}
-                          </span>
+                          <span className={`row-from-text${m.to[0] ? "" : " row-draft-none"}`}>{draftWho}</span>
                         ) : (
                           <span className="row-from-text">{who}</span>
                         )}
                         {/* 第 20 节：去掉发件人后面的账号色点（用户误以为是未读标记）。未读只看头像左侧蓝点 */}
                       </span>
-                      {props.draftMode ? (
-                        // 草稿列表：会话数徽章放在右侧时间旁（只有 1 封时不显示）
-                        <span className="row-time-group">
-                          <span className="row-time">{formatTime(m.date, lang)}</span>
-                          {m.threadCount > 1 && <span className="thread-count r6-draft-count">{m.threadCount}</span>}
-                        </span>
-                      ) : (
-                        <span className="row-time">{formatTime(m.date, lang)}</span>
-                      )}
+                      {/* 草稿不是会话，时间旁不再显示会话数，列表更干净 */}
+                      <span className="row-time">{formatTime(m.date, lang)}</span>
                     </div>
-                    {/* 第 35 节：会话数徽章放在主题行最右侧（草稿列表仍在时间旁，见上面 row-time-group） */}
+                    {/* 第 35 节：会话数徽章放在主题行最右侧（草稿列表不显示会话数） */}
                     <div className="row-subject-line">
-                      <span className="row-subject">{m.subject || t("noSubject")}</span>
+                      <span className={`row-subject${props.draftMode && !m.subject ? " row-draft-none" : ""}`}>{m.subject || t("noSubject")}</span>
                       {m.threadCount > 1 && !props.draftMode && <span className="thread-count">{m.threadCount}</span>}
                     </div>
                     <div className="row-snippet">{m.snippet}</div>
@@ -633,7 +658,18 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
       </div>
       )}
 
-      {ctx && <RowMenu key={`${ctx.m.id}-${ctx.x}-${ctx.y}`} m={ctx.m} x={ctx.x} y={ctx.y} folders={props.folders} actions={actions} onClose={() => setCtx(null)} />}
+      {ctx && (
+        <RowMenu
+          key={`${ctx.m.id}-${ctx.x}-${ctx.y}`}
+          m={ctx.m}
+          x={ctx.x}
+          y={ctx.y}
+          folders={props.folders}
+          actions={actions}
+          draftMode={props.draftMode}
+          onClose={() => setCtx(null)}
+        />
+      )}
     </section>
   );
 });
@@ -686,6 +722,7 @@ function RowMenu({
   y,
   folders,
   actions,
+  draftMode,
   onClose,
 }: {
   m: MessageSummary;
@@ -693,6 +730,7 @@ function RowMenu({
   y: number;
   folders: Folder[];
   actions: ListActions;
+  draftMode?: boolean;
   onClose: () => void;
 }) {
   const { t } = useT();
@@ -729,39 +767,51 @@ function RowMenu({
   };
   return (
     <div className="popover ctx-menu" style={{ left: x, top: y }} role="menu" onClick={(e) => e.stopPropagation()}>
-      <button role="menuitem" className="r2-ctx-item" onClick={() => run(() => actions.togglePin(m))}>
-        {m.pinned ? t("qUnpin") : t("qPin")}
-      </button>
-      <button role="menuitem" className="r2-ctx-item" onClick={() => run(() => actions.archive(m))}>
-        {t("qArchive")}
-      </button>
-      <button role="menuitem" className="r2-ctx-item" onClick={() => run(() => actions.toggleRead(m))}>
-        {m.seen ? t("qMarkUnread") : t("qMarkRead")}
-      </button>
-      <div className="r2-ctx-sep" />
-      <div className="r2-ctx-sub" onMouseEnter={enterSub} onMouseLeave={leaveSub}>
-        <button role="menuitem" className="r2-ctx-item" aria-haspopup="menu" aria-expanded={sub} onClick={() => setSub((v) => !v)}>
-          <span>{t("ctxMoveTo")}</span>
-          <Icon name="chevronRight" size={12} />
+      {draftMode ? (
+        // 本地草稿只支持删除；归档、移动、标记已读等对草稿没有意义
+        <button role="menuitem" className="r2-ctx-item" onClick={() => run(() => actions.trash(m))}>
+          {t("qTrash")}
         </button>
-        {sub && (
-          <div className={`r2-submenu${flip ? " flip" : ""}`} role="menu">
-            {targets.length === 0 && <div className="empty">{t("ctxNoFolder")}</div>}
-            {targets.map((f) => (
-              <button key={f.id} role="menuitem" onClick={() => run(() => actions.moveTo(m, f.id))}>
-                {folderDisplayName(f, t)}
-              </button>
-            ))}
+      ) : (
+        <>
+          <button role="menuitem" className="r2-ctx-item" onClick={() => run(() => actions.togglePin(m))}>
+            {m.pinned ? t("qUnpin") : t("qPin")}
+          </button>
+          <button role="menuitem" className="r2-ctx-item" onClick={() => run(() => actions.archive(m))}>
+            {t("qArchive")}
+          </button>
+          <button role="menuitem" className="r2-ctx-item" onClick={() => run(() => actions.trash(m))}>
+            {t("qTrash")}
+          </button>
+          <button role="menuitem" className="r2-ctx-item" onClick={() => run(() => actions.toggleRead(m))}>
+            {m.seen ? t("qMarkUnread") : t("qMarkRead")}
+          </button>
+          <div className="r2-ctx-sep" />
+          <div className="r2-ctx-sub" onMouseEnter={enterSub} onMouseLeave={leaveSub}>
+            <button role="menuitem" className="r2-ctx-item" aria-haspopup="menu" aria-expanded={sub} onClick={() => setSub((v) => !v)}>
+              <span>{t("ctxMoveTo")}</span>
+              <Icon name="chevronRight" size={12} />
+            </button>
+            {sub && (
+              <div className={`r2-submenu${flip ? " flip" : ""}`} role="menu">
+                {targets.length === 0 && <div className="empty">{t("ctxNoFolder")}</div>}
+                {targets.map((f) => (
+                  <button key={f.id} role="menuitem" onClick={() => run(() => actions.moveTo(m, f.id))}>
+                    {folderDisplayName(f, t)}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-        )}
-      </div>
-      <button role="menuitem" className="r2-ctx-item" onClick={() => run(() => actions.toggleStar(m))}>
-        {m.flagged ? t("toolUnstar") : t("toolStar")}
-      </button>
-      <div className="r2-ctx-sep" />
-      <button role="menuitem" className="danger" onClick={() => run(() => actions.block(m))}>
-        {t("blockSender")}
-      </button>
+          <button role="menuitem" className="r2-ctx-item" onClick={() => run(() => actions.toggleStar(m))}>
+            {m.flagged ? t("toolUnstar") : t("toolStar")}
+          </button>
+          <div className="r2-ctx-sep" />
+          <button role="menuitem" className="danger" onClick={() => run(() => actions.block(m))}>
+            {t("blockSender")}
+          </button>
+        </>
+      )}
     </div>
   );
 }

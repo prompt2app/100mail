@@ -285,6 +285,12 @@ pub async fn set_seen(state: State<'_, AppState>, message_ids: Vec<String>, seen
     engine(&state).set_seen(message_ids, seen).map_err(err)
 }
 
+/// 当前视图里的未读邮件全部标为已读，返回标记数量。
+#[tauri::command]
+pub async fn mark_all_read(state: State<'_, AppState>, mailbox: MailboxRef, search: Option<String>) -> CmdResult<usize> {
+    engine(&state).mark_all_read(mailbox, search).map_err(err)
+}
+
 #[tauri::command]
 pub async fn set_flagged(state: State<'_, AppState>, message_ids: Vec<String>, flagged: bool) -> CmdResult<()> {
     engine(&state).set_flagged(message_ids, flagged).map_err(err)
@@ -571,6 +577,13 @@ pub async fn save_draft(state: State<'_, AppState>, draft: Draft) -> CmdResult<S
     engine(&state).save_draft(draft).map_err(err)
 }
 
+/// 本地草稿（UUID → Draft）。打开草稿箱里的服务器草稿副本时，用它拿回还没同步到服务器的收件人等信息。
+#[tauri::command]
+pub fn get_draft(state: State<'_, AppState>, draft_id: String) -> CmdResult<Option<Draft>> {
+    let row = engine(&state).store().get_draft(&draft_id).map_err(err)?;
+    Ok(row.map(|r| r.draft))
+}
+
 #[tauri::command]
 pub async fn delete_draft(state: State<'_, AppState>, draft_id: String) -> CmdResult<()> {
     engine(&state).delete_draft(&draft_id).map_err(err)
@@ -624,8 +637,12 @@ pub async fn request_notification_permission() -> CmdResult<bool> {
 }
 
 /// 前端把错误写进日志文件（~/Library/Logs/100mail/100mail.log），方便排查打包版里看不到的前端问题。
+/// 以 "click:" 开头的点击追踪只在用 P2A_CLICK_DEBUG=1 启动时记录，平时不写日志。
 #[tauri::command]
 pub fn frontend_log(message: String) {
+    if message.starts_with("click:") && std::env::var_os("P2A_CLICK_DEBUG").is_none() {
+        return;
+    }
     tracing::warn!("[前端] {message}");
 }
 
@@ -664,7 +681,16 @@ fn badge_overlay(n: i64) -> Option<tauri::image::Image<'static>> {
 
 /// 应用数据目录（DESIGN：~/Library/Application Support/com.prompt2app.100mail/）。
 pub fn data_dir(app: &AppHandle) -> CmdResult<PathBuf> {
+    if let Some(dir) = test_data_dir() {
+        return Ok(dir);
+    }
     app.path().app_data_dir().map_err(err)
+}
+
+/// 界面测试 / 演示：设置了 P2A_DATA_DIR 时用这个目录代替正式数据目录，
+/// 并且密码存在目录里的 secrets.json（见 lib.rs），绝不读写钥匙串里的真实授权码。
+pub fn test_data_dir() -> Option<PathBuf> {
+    std::env::var_os("P2A_DATA_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 #[cfg(test)]

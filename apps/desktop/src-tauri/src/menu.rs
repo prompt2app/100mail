@@ -19,7 +19,7 @@ use chrono::TimeZone;
 use mail_core::engine::Engine;
 use mail_core::model::{AccountStatus, Settings};
 use serde_json::Value;
-use tauri::menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
@@ -226,12 +226,8 @@ pub fn build(app: &AppHandle<Wry>, s: &Settings, has_message: bool) -> tauri::Re
     let sep = PredefinedMenuItem::separator(app)?;
 
     // 百邮
-    let about_meta = AboutMetadata {
-        name: Some(tx("app.name")),
-        version: Some(env!("CARGO_PKG_VERSION").into()),
-        ..Default::default()
-    };
-    let about = PredefinedMenuItem::about(app, Some(tx("app.about").as_str()), Some(about_meta))?;
+    // 「关于」自己画：系统默认面板只有名字和版本，太小（见 about.rs）
+    let about = item("about", "app.about", true, None)?;
     let check_update = item("check-update", "app.check-update", true, None)?;
     let diagnostics = item("diagnostics", "app.diagnostics", true, None)?;
     let settings = item("settings", "app.settings", true, Some("CmdOrCtrl+,"))?;
@@ -618,6 +614,7 @@ fn open_url(app: &AppHandle<Wry>, url: &str) {
 /// 菜单点击分发：原生项直接处理，其余自定义项转发为 `menu://<id>` 事件。
 pub fn on_event(app: &AppHandle<Wry>, id: &str) {
     match id {
+        "about" => crate::about::show(app),
         "check-update" => open_url(app, &releases_url()),
         "help" => open_url(app, &readme_url()),
         "feedback" => open_url(app, &issues_url()),

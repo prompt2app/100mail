@@ -1,9 +1,11 @@
 //! 百邮 100mail 桌面外壳：把 mail-core 引擎装进 Tauri 2。
 
+mod about;
 mod account_setup;
 mod auth_window;
 mod cli;
 mod commands;
+mod first_click;
 mod menu;
 mod notify;
 #[cfg(windows)]
@@ -71,19 +73,31 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let dir = commands::data_dir(&handle).map_err(|e| Box::<dyn std::error::Error>::from(e))?;
-            let engine = Engine::open(&dir, Arc::new(KeyringSecrets), Arc::new(TauriSink { app: handle.clone() }))
+            // 测试数据目录（P2A_DATA_DIR）：密码用目录里的 secrets.json，不碰钥匙串里所有账号合存的那一条
+            let secrets: Arc<dyn mail_core::engine::Secrets> = if commands::test_data_dir().is_some() {
+                tracing::warn!("测试模式：数据目录 {}，密码存 secrets.json，不使用钥匙串", dir.display());
+                Arc::new(
+                    mail_core::cli_support::FileSecrets::open(&dir.join("secrets.json"))
+                        .map_err(|e| Box::<dyn std::error::Error>::from(e.to_string()))?,
+                )
+            } else {
+                Arc::new(KeyringSecrets)
+            };
+            let engine = Engine::open(&dir, secrets, Arc::new(TauriSink { app: handle.clone() }))
                 .map_err(|e| Box::<dyn std::error::Error>::from(e.to_string()))?;
             // start() 内部使用 tokio::spawn，需要在运行时上下文中调用
             let e2 = engine.clone();
             tauri::async_runtime::spawn(async move {
                 e2.start();
             });
+            // macOS：窗口在后台时第一下点击只激活应用、按钮收不到，装了监听后第一下就生效
+            first_click::install();
             // 菜单栏：首次启动按系统语言，之后跟设置（zh/en）；设置变化时在 set_settings 里重建
             app.manage(menu::MenuState::default());
             let settings = menu::effective_settings(&engine).unwrap_or_default();
             menu::install(&handle, &settings);
             // 系统通知：注册 macOS 前台展示代理；通知开着则请求一次授权
-            notify::init(settings.notifications);
+            notify::init(&handle, settings.notifications);
             // 自测：P2A_TEST_NOTIFY=1 启动后 6 秒发一条测试通知（看日志里走的哪条通道）
             if std::env::var("P2A_TEST_NOTIFY").is_ok() {
                 let h = handle.clone();
@@ -118,6 +132,7 @@ pub fn run() {
             commands::get_raw_message,
             commands::export_message,
             commands::set_seen,
+            commands::mark_all_read,
             commands::set_flagged,
             commands::set_pinned,
             commands::archive,
@@ -154,6 +169,7 @@ pub fn run() {
             commands::save_attachment,
             commands::open_attachment,
             commands::save_draft,
+            commands::get_draft,
             commands::delete_draft,
             commands::send,
             commands::cancel_send,

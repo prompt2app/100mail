@@ -37,6 +37,7 @@ import type {
   ListResult,
   MessageDetail,
   NewMailPayload,
+  OpenMessagePayload,
   OpFailedPayload,
   OutboxItem,
   ProviderPreset,
@@ -81,6 +82,8 @@ export const getThread = (threadId: Id) => call<MessageDetail[]>("get_thread", {
 export const getMessage = (messageId: Id) => call<MessageDetail>("get_message", { messageId });
 export const loadRemoteImages = (messageId: Id) => call<string>("load_remote_images", { messageId });
 export const setSeen = (messageIds: Id[], seen: boolean) => call<void>("set_seen", { messageIds, seen });
+/** 当前视图里的未读邮件全部标为已读（不受分页限制），返回标记数量 */
+export const markAllRead = (mailbox: MailboxRef, search?: string) => call<number>("mark_all_read", { mailbox, search });
 export const setFlagged = (messageIds: Id[], flagged: boolean) => call<void>("set_flagged", { messageIds, flagged });
 export const setPinned = (messageIds: Id[], pinned: boolean) => call<void>("set_pinned", { messageIds, pinned });
 export const archive = (messageIds: Id[]) => call<MoveResult>("archive", { messageIds });
@@ -110,6 +113,7 @@ export const exportMessage = (messageId: Id, format: "eml" | "html", destPath: s
 // 草稿 / 发送
 // ---------------------------------------------------------------------------
 export const saveDraft = (draft: Draft) => call<Id>("save_draft", { draft });
+export const getDraft = (draftId: Id) => call<Draft | null>("get_draft", { draftId });
 export const deleteDraft = (draftId: Id) => call<void>("delete_draft", { draftId });
 export const sendMail = (draft: Draft, sendAt?: number) => call<OutboxItem>("send", { draft, sendAt });
 export const cancelSend = (outboxId: Id) => call<Draft>("cancel_send", { outboxId });
@@ -193,6 +197,7 @@ export const onAccounts = (cb: (accounts: Account[]) => void) => subscribe<Accou
 export const onChanged = (cb: (p: ChangedPayload) => void) => subscribe<ChangedPayload>("mail://changed", cb);
 export const onOutbox = (cb: (item: OutboxItem) => void) => subscribe<OutboxItem>("mail://outbox", cb);
 export const onNewMail = (cb: (p: NewMailPayload) => void) => subscribe<NewMailPayload>("mail://new-mail", cb);
+export const onOpenMessage = (cb: (p: OpenMessagePayload) => void) => subscribe<OpenMessagePayload>("mail://open-message", cb);
 export const onOpFailed = (cb: (p: OpFailedPayload) => void) => subscribe<OpFailedPayload>("mail://op-failed", cb);
 export const onBlocked = (cb: (p: BlockedPayload) => void) => subscribe<BlockedPayload>("mail://blocked", cb);
 export const onOAuth = (cb: (p: OAuthPayload) => void) => subscribe<OAuthPayload>("mail://oauth", cb);

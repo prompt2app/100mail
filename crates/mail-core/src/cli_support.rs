@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::{read_draft_files, Engine, Event, EventSink, Secrets};
 use crate::model::*;
-use crate::store::{DraftRow, Store, StoredMessage};
-use crate::{mime, now_ms, smtp, Error, Result};
+use crate::store::{Store, StoredMessage};
+use crate::{mime, smtp, Error, Result};
 
 /// kv 表里保存授权的键名。
 pub const CLI_ACCESS_KEY: &str = "cli_access";
@@ -456,7 +456,7 @@ impl CliSession {
 
     // ---------------- 可发送 ----------------
 
-    /// 写信：`draft_only` 为 true 时只存到草稿箱（本地 + 服务器草稿箱），否则直接通过 SMTP 发出。
+    /// 写信：`draft_only` 为 true 时只存到本地草稿箱，否则直接通过 SMTP 发出。
     pub async fn send(&self, c: &Compose, draft_only: bool) -> Result<SendOutcome> {
         let acc = self.resolve_account(&c.from, CliLevel::Send)?;
         let draft = Draft {
@@ -557,16 +557,9 @@ fn attachment_refs(paths: &[PathBuf]) -> Result<Vec<DraftAttachment>> {
     Ok(out)
 }
 
-/// 命令行版的「保存草稿」：同步等待服务器草稿箱写完（不走后台任务，进程退出前一定完成）。
-async fn save_draft_now(engine: &Arc<Engine>, mut draft: Draft) -> Result<Id> {
-    let id = draft.id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    draft.id = Some(id.clone());
-    engine.store().put_draft(&id, &DraftRow { draft: draft.clone(), server_folder: None, server_uid: None }, now_ms())?;
-    engine
-        .save_draft_remote(&draft, &id)
-        .await
-        .map_err(|e| Error::msg(format!("草稿已存到本地，但没能保存到服务器草稿箱：{e}")))?;
-    Ok(id)
+/// 命令行版的「保存草稿」：草稿只存本地，进程退出前一定写完。
+async fn save_draft_now(engine: &Arc<Engine>, draft: Draft) -> Result<Id> {
+    engine.save_draft(draft)
 }
 
 /// 命令行版的发送：同步发送，SMTP 成功后同步等待「已发送副本、回复标记、草稿清理」完成。

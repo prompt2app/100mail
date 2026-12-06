@@ -297,7 +297,7 @@ pub fn classify_folder(path: &str, delimiter: Option<&str>, attributes: &[String
         FolderRole::Trash
     } else if is(&["垃圾邮件", "垃圾箱", "junk", "junk e-mail", "spam", "bulk mail", "junk email"]) {
         FolderRole::Junk
-    } else if is(&["归档", "存档", "archive", "archives"]) {
+    } else if is(&["归档", "存档", "已归档", "100mail归档", "archive", "archives", "archived"]) {
         FolderRole::Archive
     } else if is(&["所有邮件", "all mail"]) {
         FolderRole::All
@@ -403,8 +403,33 @@ impl ImapConn {
     }
 
     pub async fn list_folders(&mut self) -> Result<Vec<RemoteFolder>> {
+        self.list_folders_pattern("", "*").await
+    }
+
+    /// 带 reference / pattern 的 LIST。QQ 邮箱关闭「收取我的文件夹」时 `LIST "" "*"` 不返回
+    /// 用户文件夹，别的 pattern（例如显式列「其他文件夹」下）可能返回；诊断和兜底时用。
+    pub async fn list_folders_pattern(&mut self, reference: &str, pattern: &str) -> Result<Vec<RemoteFolder>> {
         let s = self.sess()?;
-        let stream = tmo!(OP_TIMEOUT, s.list(Some(""), Some("*")))?;
+        let stream = tmo!(OP_TIMEOUT, s.list(Some(reference), Some(pattern)))?;
+        let names: Vec<_> = tmo!(OP_TIMEOUT, stream.try_collect::<Vec<_>>())?;
+        Ok(names
+            .iter()
+            .map(|n| {
+                let attributes: Vec<String> = n.attributes().iter().map(|a| norm_attr(&format!("{a:?}"))).collect();
+                let selectable = !attributes.iter().any(|a| a == "noselect");
+                let path = n.name().to_string();
+                let delim = n.delimiter();
+                let role = classify_folder(&path, delim, &attributes);
+                let name = decode_mailbox_name(last_segment(&path, delim));
+                RemoteFolder { path, name, attributes, role, selectable }
+            })
+            .collect())
+    }
+
+    /// LSUB 只返回已订阅的文件夹，某些服务器在这里会露出 LIST 隐藏的用户文件夹。
+    pub async fn lsub_folders(&mut self, reference: &str, pattern: &str) -> Result<Vec<RemoteFolder>> {
+        let s = self.sess()?;
+        let stream = tmo!(OP_TIMEOUT, s.lsub(Some(reference), Some(pattern)))?;
         let names: Vec<_> = tmo!(OP_TIMEOUT, stream.try_collect::<Vec<_>>())?;
         Ok(names
             .iter()
@@ -730,6 +755,9 @@ mod tests {
         assert_eq!(classify_folder("已删除", None, &[]), FolderRole::Trash);
         assert_eq!(classify_folder("垃圾邮件", None, &[]), FolderRole::Junk);
         assert_eq!(classify_folder("Archive", None, &[]), FolderRole::Archive);
+        // QQ 的归档文件夹叫「已归档」，在「其他文件夹」下；100mail 自己建过的叫「100mail归档」
+        assert_eq!(classify_folder("&UXZO1mWHTvZZOQ-/&XfJfUmhj-", Some("/"), &[]), FolderRole::Archive);
+        assert_eq!(classify_folder("&UXZO1mWHTvZZOQ-/100mail&X1JoYw-", Some("/"), &[]), FolderRole::Archive);
         assert_eq!(classify_folder("工作", None, &[]), FolderRole::Other);
     }
 

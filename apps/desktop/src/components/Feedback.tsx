@@ -127,9 +127,11 @@ export function Toasts() {
               {x.action.label}
             </button>
           )}
-          <button className="toast-x" onClick={() => dismiss(x.id)} aria-label={t("dismiss")}>
-            <Icon name="x" size={11} />
-          </button>
+          {x.sticky && (
+            <button className="toast-x" onClick={() => dismiss(x.id)} aria-label={t("dismiss")}>
+              <Icon name="x" size={11} />
+            </button>
+          )}
         </div>
       ))}
     </div>

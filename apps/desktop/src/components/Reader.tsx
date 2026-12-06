@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Account, Address, Attachment, BlockScope, Folder, MessageDetail, MessageSummary } from "../types";
 import { useT, useToast } from "../context";
@@ -64,9 +64,11 @@ interface Props {
   dark?: boolean;
   /** 快速回复小窗（由 App 持有状态） */
   quick: QuickCtl;
+  /** 草稿箱里正在编辑的草稿（嵌入的写信表单）：有它时盖住阅读区，替代快速回复小窗 */
+  draftPane?: ReactNode;
 }
 
-export function Reader({ summary, thread, loading, error, accounts, folders, remoteHtml, actions, onRetry, dark = false, quick: quickCtl }: Props) {
+export function Reader({ summary, thread, loading, error, accounts, folders, remoteHtml, actions, onRetry, dark = false, quick: quickCtl, draftPane }: Props) {
   const { t, lang } = useT();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   /** 草稿文件夹的 id：会话里这些邮件显示成草稿卡片 */
@@ -313,7 +315,8 @@ export function Reader({ summary, thread, loading, error, accounts, folders, rem
         })}
       </div>
 
-      {quickCtl.open && (
+      {draftPane}
+      {!draftPane && quickCtl.open && (
         <QuickReply
           key={quickCtl.open.key}
           seed={quickCtl.open.seed}

@@ -70,6 +70,39 @@ export function HtmlFrame({ html, onLink, minHeight = 60, dark = false }: Props)
 
   useEffect(() => () => cleanupRef.current?.(), []);
 
+  // 不等 load 事件：带远程图片的邮件（GitHub 头像等）图片很慢时，iframe 的 load 要等所有图片，
+  // 正文会一直卡在 60px 高、看起来像「打开慢」。挂载后自己量高度，文档解析出来就撑开。
+  useEffect(() => {
+    const frame = ref.current;
+    if (!frame) return;
+    let alive = true;
+    let timer = 0;
+    let last = -1;
+    let still = 0;
+    const started = performance.now();
+    const measure = () => {
+      if (!alive) return;
+      if (performance.now() - started > 3000) return; // 最多量 3 秒，剩下的交给 onLoad
+      const doc = frame.contentDocument;
+      const h = doc?.documentElement ? Math.max(minHeight, doc.documentElement.scrollHeight) : 0;
+      if (h > 0) {
+        setHeight((prev) => (prev === h ? prev : h));
+        if (h === last) still += 1;
+        else {
+          still = 0;
+          last = h;
+        }
+      }
+      // 高度连续几次不变（文档已解析完）就停；onLoad 之后由 ResizeObserver 接管；还没解析出来就继续量
+      if (h <= 0 || still < 4) timer = window.setTimeout(measure, 80);
+    };
+    measure();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [srcDoc, minHeight]);
+
   const handleLoad = () => {
     cleanupRef.current?.();
     const frame = ref.current;

@@ -1,6 +1,6 @@
 [package]
 name = "mail100-desktop"
-version = "0.1.1"
+version = "0.1.11"
 description = "100mail (百邮): open-source, local-first email client for macOS (Tauri 2 shell)"
 authors = ["100mail"]
 license = "AGPL-3.0-only"
@@ -43,5 +43,6 @@ sys-locale = "0.3"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSBundle", "NSError", "NSObject", "NSString"] }
-objc2-user-notifications = { version = "0.3", features = ["block2", "UNError", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+objc2-app-kit = { version = "0.3", features = ["block2", "NSApplication", "NSAttributedString", "NSEvent", "NSResponder", "NSWindow"] }
+objc2-foundation = { version = "0.3", features = ["NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSError", "NSObject", "NSString"] }
+objc2-user-notifications = { version = "0.3", features = ["block2", "UNError", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }

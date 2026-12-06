@@ -12,6 +12,7 @@ import type {
   MailboxRef,
   MessageDetail,
   MessageSummary,
+  OpenMessagePayload,
   OutboxItem,
   Settings,
   BlockScope,
@@ -30,7 +31,7 @@ import { AddAccount } from "./components/AddAccount";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { MENU_IDS, onMenu, setMenuState, type MenuHandlers } from "./menu";
 import { PALETTE_EVENT, READER_CMD_EVENT } from "./commands";
-import { ArchiveBar, Toasts, UndoBar } from "./components/Feedback";
+import { Toasts, UndoBar } from "./components/Feedback";
 import { BlockDialog, type BlockRequest } from "./components/BlockDialog";
 import { RuleDialog, type RuleRequest } from "./components/RuleDialog";
 import { Icon } from "./components/Icon";
@@ -41,6 +42,7 @@ import {
   quickDraft,
   quickFromDraftHtml,
   quickHtml,
+  quickUnchanged,
   type OpenQuick,
   type QuickCtl,
   type QuickState,
@@ -177,10 +179,13 @@ function isTyping(el: EventTarget | null) {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || node.isContentEditable;
 }
 
-/** 一次归档的撤销入口（底部提示条） */
-/** 归档提示：同一时间只保留一条，连续归档合并成「已归档 N 封」，撤销时依次撤回每次归档 */
-type ArchiveNote = { key: number; tokens: string[]; count: number };
-const ARCHIVE_NOTE_KEY = 1;
+/** 100mail 上传的草稿在服务器上的 Message-ID 是 `{本地草稿id}@100mail.draft`；
+ *  其它客户端建的草稿没有本地记录，退回消息 id。 */
+function draftIdOf(m: MessageDetail): Id {
+  const suffix = "@100mail.draft";
+  const mid = m.messageIdHeader ?? "";
+  return mid.endsWith(suffix) ? mid.slice(0, -suffix.length) : m.id;
+}
 
 function hasOpenOverlay(...flags: boolean[]) {
   return flags.some(Boolean);
@@ -195,9 +200,6 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   const [snoozedCount, setSnoozedCount] = useState(0);
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [mailbox, setMailbox] = useState<MailboxRef>({ kind: "role", role: "inbox" });
-  /** 归档后 5 秒内可撤销的提示条。可同时存在多条：连续归档时第一次的撤销入口仍然保留 */
-  const [archives, setArchives] = useState<ArchiveNote[]>([]);
-  const archiveTimers = useRef<Map<number, number>>(new Map());
   /** 正在播放收起动画的行 id */
   const [leaving, setLeaving] = useState<Set<Id>>(new Set());
   const [blockReq, setBlockReq] = useState<BlockRequest | null>(null);
@@ -240,6 +242,10 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   const [quick, setQuick] = useState<OpenQuick | null>(null);
   const quickHandle = useRef<(() => QuickState) | null>(null);
   const quickKeySeq = useRef(0);
+  // 草稿箱里打开的草稿：在阅读区里用和写信窗口一样的表单编辑（发件账号、收件人联想、抄送、主题、格式栏）
+  const [draftEditor, setDraftEditor] = useState<{ key: number; initial: ComposeInitial; draftId: Id; threadId: Id } | null>(null);
+  /** 嵌入的写信表单的内容快照：有改动返回草稿，没改动返回 null */
+  const draftSnap = useRef<(() => Draft | null) | null>(null);
   const quickSending = useRef(false);
   /** 可撤回的邮件队列：每封一条撤回条，各自倒计时 */
   const [undos, setUndos] = useState<{ item: OutboxItem; scheduled: boolean; totalMs: number }[]>([]);
@@ -469,8 +475,11 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     let cancelled = false;
     setThreadLoading(true);
     setThreadError(undefined);
-    api
-      .getThread(activeSummary.threadId)
+    // 关闭「按会话显示邮件」后，阅读区也只显示打开的这一封，不再把同一会话的其它邮件拼在一起
+    const load = settings.threaded
+      ? api.getThread(activeSummary.threadId)
+      : api.getMessage(activeSummary.id).then((m) => [m]);
+    load
       .then((msgs) => {
         if (!cancelled) setThread(msgs.length ? msgs : null);
       })
@@ -484,7 +493,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeId, activeSummary?.threadId, activeSummary?.id, reloadNonce]);
+  }, [activeId, activeSummary?.threadId, activeSummary?.id, reloadNonce, settings.threaded]);
 
   // ---------------- 列表操作 ----------------
   const patchItems = (ids: Id[], patch: Partial<MessageSummary>) => {
@@ -507,9 +516,15 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     });
   };
 
-  /** 线程行的操作作用于整个会话（同一文件夹内的邮件） */
+  /** 会话视图下，行的操作作用于整个会话（同一文件夹内的邮件）；关闭会话视图时只作用于这一封。 */
   const expandIds = async (items: MessageSummary[]): Promise<Id[]> => {
     const out = new Set<Id>();
+    // 关闭「按会话显示」后列表是一封一行，操作也只应作用于这一行；
+    // 否则删/移一封会让同一会话里的其它邮件（比如同一封邮件的两份副本）跟着一起动。
+    if (!settings.threaded) {
+      items.forEach((m) => out.add(m.id));
+      return [...out];
+    }
     await Promise.all(
       items.map(async (m) => {
         if (m.threadCount > 1) {
@@ -549,8 +564,31 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     return items.slice(idx + 1).find((x) => !ids.includes(x.id)) ?? items.slice(0, idx).reverse().find((x) => !ids.includes(x.id));
   };
 
-  const afterRemove = (ids: Id[]) => {
+  const afterRemove = (ids: Id[], removed?: MessageSummary[]) => {
+    // 正在编辑的草稿被删除/移走/归档：直接丢弃编辑内容，不能走 closeQuick 的自动保存，
+    // 否则刚删掉的草稿会被编辑器又存回服务器，看起来就是“删了又回来”。
+    const draftsFolder = activeSummary && folders.find((f) => f.id === activeSummary.folderId)?.role === "drafts";
+    const editedDraftRemoved =
+      quick?.seed.kind === "draft" &&
+      draftsFolder &&
+      (ids.includes(activeId ?? "") ||
+        (settings.threaded && !!removed?.some((x) => x.threadId === activeSummary?.threadId)));
+    if (editedDraftRemoved) {
+      quickHandle.current = null;
+      setQuick(null);
+    }
+    if (draftEditor && draftsFolder && ids.includes(activeId ?? "")) {
+      draftSnap.current = null;
+      setDraftEditor(null);
+    }
     if (activeId && ids.includes(activeId)) {
+      // 草稿箱里删掉一封草稿后不要自动打开下一封（下一封可能内容一样，看起来像“删了又回来”），
+      // 直接回到「选择一封邮件开始阅读」。
+      if (draftsFolder) {
+        setActiveId(undefined);
+        setActiveSummary(undefined);
+        return;
+      }
       const next = nextAfter(ids);
       if (next) openMessage(next);
       else {
@@ -560,26 +598,14 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     }
   };
 
-  /** 加入（或合并进）底部的归档提示条，5 秒后自动消失 */
-  const pushArchiveNote = (token: string, count: number) => {
-    const k = ARCHIVE_NOTE_KEY;
-    setArchives((xs) => {
-      const prev = xs.find((x) => x.key === k);
-      const merged: ArchiveNote = prev
-        ? { ...prev, tokens: [...prev.tokens, token], count: prev.count + count }
-        : { key: k, tokens: [token], count };
-      return [merged];
-    });
-    const old = archiveTimers.current.get(k);
-    if (old !== undefined) window.clearTimeout(old);
-    archiveTimers.current.set(k, window.setTimeout(() => dropArchive(k), 5000));
-  };
+  /** 本地草稿只支持删除/编辑/发送：归档、移动、标记已读等对草稿没有意义 */
+  const allLocalDrafts = (items: MessageSummary[]) => items.length > 0 && items.every((m) => m.id.startsWith("local:"));
 
   const doArchive = async (items: MessageSummary[]) => {
-    if (!items.length) return;
+    if (!items.length || allLocalDrafts(items)) return;
     // 先播放收起动画并选中下一封，再展开会话（展开可能要下载整段会话的正文，不能让界面等待）
     const top = items.map((x) => x.id);
-    afterRemove(top);
+    afterRemove(top, items);
     setLeaving((prev) => new Set([...prev, ...top]));
     window.setTimeout(() => {
       removeItems(top);
@@ -587,32 +613,11 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     }, 220);
     try {
       const ids = await expandIds(items);
-      const res = await api.archive(ids);
-      if (res.moved > 0 && res.undoToken) pushArchiveNote(res.undoToken, items.length);
+      await api.archive(ids);
       void refreshFolders();
     } catch (e) {
       toast.push(t("opFailed", { e: String(e) }), "error");
       void refreshList();
-    }
-  };
-
-  /** 去掉一条归档提示（超时、点关闭或已撤销） */
-  const dropArchive = (key: number) => {
-    const timer = archiveTimers.current.get(key);
-    if (timer !== undefined) window.clearTimeout(timer);
-    archiveTimers.current.delete(key);
-    setArchives((xs) => xs.filter((x) => x.key !== key));
-  };
-
-  const undoArchive = async (note: ArchiveNote) => {
-    dropArchive(note.key);
-    try {
-      for (const token of note.tokens) await api.undoMove(token);
-      toast.push(t("archiveUndone"), "success", undefined, 2200);
-      void refreshList();
-      void refreshFolders();
-    } catch (e) {
-      toast.push(String(e), "error");
     }
   };
 
@@ -636,7 +641,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   const doTrash = async (items: MessageSummary[]) => {
     if (!items.length) return;
     const top = items.map((x) => x.id);
-    afterRemove(top);
+    afterRemove(top, items);
     removeItems(top);
     try {
       const ids = await expandIds(items);
@@ -649,9 +654,9 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   };
 
   const doSpam = async (items: MessageSummary[]) => {
-    if (!items.length) return;
+    if (!items.length || allLocalDrafts(items)) return;
     const top = items.map((x) => x.id);
-    afterRemove(top);
+    afterRemove(top, items);
     removeItems(top);
     try {
       const ids = await expandIds(items);
@@ -663,10 +668,10 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   };
 
   const doSnooze = async (items: MessageSummary[], until: number | undefined) => {
-    if (!items.length) return;
+    if (!items.length || allLocalDrafts(items)) return;
     const top = items.map((x) => x.id);
     if (until) {
-      afterRemove(top);
+      afterRemove(top, items);
       removeItems(top);
       try {
         const ids = await expandIds(items);
@@ -690,7 +695,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   };
 
   const doToggleStar = async (items: MessageSummary[]) => {
-    if (!items.length) return;
+    if (!items.length || allLocalDrafts(items)) return;
     const want = !items[0].flagged;
     patchItems(items.map((x) => x.id), { flagged: want });
     try {
@@ -702,7 +707,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   };
 
   const doTogglePin = async (items: MessageSummary[]) => {
-    if (!items.length) return;
+    if (!items.length || allLocalDrafts(items)) return;
     const want = !items[0].pinned;
     // 会话的置顶状态是「任一邮件置顶」，所以要对整个会话（同文件夹）统一设置
     const ids = await expandIds(items);
@@ -717,7 +722,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   };
 
   const doSetSeen = async (items: MessageSummary[], seen: boolean) => {
-    if (!items.length) return;
+    if (!items.length || allLocalDrafts(items)) return;
     const ids = await expandIds(items);
     patchItems(ids, { seen });
     try {
@@ -729,9 +734,9 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   };
 
   const doMove = async (items: MessageSummary[], folderId: Id) => {
-    if (!items.length) return;
+    if (!items.length || allLocalDrafts(items)) return;
     const top = items.map((x) => x.id);
-    afterRemove(top);
+    afterRemove(top, items);
     removeItems(top);
     try {
       const ids = await expandIds(items);
@@ -761,8 +766,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     if (!req) return;
     setDateReq(null);
     try {
-      const res = await api.archiveByDate(req.mailbox, req.range, true);
-      if (res.moved > 0 && res.undoToken) pushArchiveNote(res.undoToken, res.moved);
+      await api.archiveByDate(req.mailbox, req.range, true);
       void refreshList();
       void refreshFolders();
     } catch (e) {
@@ -774,6 +778,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   // ---------------- 打开邮件 ----------------
   const openMessage = (m: MessageSummary) => {
     const folder = folders.find((f) => f.id === m.folderId);
+    api.frontendLog(`click:open ${m.id} folder=${m.folderId} role=${folder?.role ?? "?"} thread=${m.threadId}`);
     if (folder?.role === "drafts") {
       void openDraft(m.id);
       return;
@@ -790,34 +795,91 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     }
   };
 
+  // 点系统通知（后端已显示主窗口）：切到统一收件箱（已在能看到这封信的视图里则不动），清掉搜索和未读过滤，再打开正文
+  const openFromNotification = async (p: OpenMessagePayload) => {
+    setSearch("");
+    setUnreadOnly(false);
+    setMailbox((cur) =>
+      cur.kind === "role" && cur.role === "inbox" && (!cur.accountId || cur.accountId === p.accountId)
+        ? cur
+        : { kind: "role", role: "inbox" },
+    );
+    try {
+      openMessage(await api.getMessage(p.messageId));
+    } catch (e) {
+      api.frontendLog(`打开通知邮件失败：${String(e)}`);
+      toast.push(t("loadFailed", { e: String(e) }), "error");
+    }
+  };
+  const openFromNotificationRef = useRef(openFromNotification);
+  openFromNotificationRef.current = openFromNotification;
+  useEffect(() => api.onOpenMessage((p) => void openFromNotificationRef.current(p)), []);
+
   const openDraft = async (id: Id) => {
     try {
       const m = await api.getMessage(id);
-      // 草稿附件不能从服务器草稿还原成本地文件：明确提示，而不是静默丢失
-      if (m.attachments.some((a) => !a.inline)) toast.push(t("draftAttachmentsLost"), "info", undefined, 7000);
-      setCompose({
-        mode: "draft",
-        bodyHtml: m.html ?? "",
-        draft: {
-          id: m.id,
-          accountId: m.accountId,
-          to: m.to,
-          cc: m.cc,
-          bcc: m.bcc,
-          subject: m.subject,
-          html: m.html ?? "",
-          text: m.text,
-          attachments: [],
-          inReplyTo: m.inReplyTo,
-          references: m.references,
-        },
-      });
+      api.frontendLog(`click:draft-loaded ${id} draftId=${draftIdOf(m)} thread=${m.threadId} quick=${quick?.seed.draftId ?? "-"}`);
+      // 100mail 上传的草稿带本地草稿 id：本地记录才是准的（服务器副本可能带旧的占位收件人）
+      const localId = draftIdOf(m);
+      const local = localId !== m.id ? await api.getDraft(localId).catch(() => null) : null;
+      // 草稿不再弹中间写信窗口：选中它，用阅读区右侧的回复编辑器打开
+      setActiveId(id);
+      setActiveSummary(listRef.current.items.find((x) => x.id === id) ?? m);
+      openDraftEditor(m, local);
     } catch (e) {
       toast.push(t("opFailed", { e: String(e) }), "error");
     }
   };
 
   // ---------------- 发送 / 撤回 ----------------
+  /** 草稿箱打开草稿：阅读区里换成写信表单。切到别的草稿前，上一封有改动就先保存 */
+  const openDraftEditor = (m: MessageDetail, local: Draft | null) => {
+    const draftId = draftIdOf(m);
+    if (draftEditor?.draftId === draftId) return;
+    // 服务器草稿的附件不能还原成本地文件：明确提示。本地草稿的附件路径都还在，不提示。
+    if (!local && !m.id.startsWith("local:") && m.attachments.some((a) => !a.inline)) {
+      toast.push(t("draftAttachmentsLost"), "info", undefined, 7000);
+    }
+    if (quick) closeQuick();
+    if (draftEditor) closeDraftEditor();
+    const draft: Draft = {
+      id: draftId,
+      accountId: local?.accountId ?? m.accountId,
+      to: local ? local.to : m.to,
+      cc: local ? local.cc : m.cc,
+      bcc: local ? local.bcc : m.bcc,
+      subject: local?.subject ?? m.subject,
+      html: local?.html ?? m.html ?? "",
+      text: local ? local.text : m.text,
+      attachments: local?.attachments ?? [],
+      inReplyTo: local?.inReplyTo ?? m.inReplyTo,
+      references: local?.references ?? m.references,
+      replyToMessageId: local?.replyToMessageId ?? replyOriginOf(m),
+    };
+    setDraftEditor({
+      key: ++quickKeySeq.current,
+      // prebuilt：草稿正文已含签名与引用，原样放进编辑器
+      initial: { mode: "draft", draft, bodyHtml: draft.html, prebuilt: true },
+      draftId,
+      threadId: m.threadId,
+    });
+  };
+
+  /** 关闭嵌入的草稿编辑：有改动就保存（和快速回复小窗「关闭即保存」一致） */
+  const closeDraftEditor = () => {
+    const snap = draftSnap.current?.() ?? null;
+    draftSnap.current = null;
+    setDraftEditor(null);
+    if (!snap) return;
+    api
+      .saveDraft(snap)
+      .then(() => {
+        void refreshFolders();
+        void refreshList();
+      })
+      .catch((e) => toast.push(t("opFailed", { e: String(e) }), "error"));
+  };
+
   const sendDraft = async (draft: Draft, sendAt?: number): Promise<boolean> => {
     try {
       const item = await api.sendMail(draft, sendAt);
@@ -905,6 +967,21 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     return undefined;
   };
 
+  /** 回复目标：会话里最新的「对方来信」。最新一封是自己发的就往上找，
+   *  避免回复自己刚发出去的那封（收件人变成自己）。整个会话都是自己发的才退回最新一封。 */
+  const replyTarget = (): MessageDetail | undefined => {
+    if (!thread) return undefined;
+    const mine = new Set(accounts.map((a) => a.email.toLowerCase()));
+    let latest: MessageDetail | undefined;
+    for (let i = thread.length - 1; i >= 0; i--) {
+      const t = thread[i];
+      if (draftFolderIds.has(t.folderId)) continue;
+      if (!mine.has(t.from.email.toLowerCase())) return t;
+      latest ??= t;
+    }
+    return latest;
+  };
+
   /** 回复 / 回复全部 / 转发的小窗初始内容（收件人、主题、引用、签名沿用原来的规则） */
   const seedReply = (kind: "reply" | "reply-all" | "forward", m: MessageDetail): QuickState => {
     const mine = accounts.map((a) => a.email.toLowerCase());
@@ -945,10 +1022,11 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   /** 编辑已有草稿：正文文字放进小窗，签名与引用原样保留 */
   const seedDraftEdit = (m: MessageDetail): QuickState => {
     const { text, tail } = quickFromDraftHtml(m.html ?? "", m.text ?? "");
+    const localId = draftIdOf(m);
     return {
       kind: "draft",
       threadId: m.threadId,
-      draftId: m.id,
+      draftId: localId,
       text,
       tail,
       base: {
@@ -968,7 +1046,8 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
 
   /** 打开小窗（回复 / 回复全部 / 转发 / 工具栏快速回复 / 快捷键 r a f）；已经打开时只把焦点放回正文 */
   const openQuickFor = (kind: "reply" | "reply-all" | "forward") => {
-    const m = latestDetail();
+    // 转发取最新一封；回复/回复全部取最新的对方来信（否则刚发完再按 r 会回复自己）
+    const m = kind === "forward" ? latestDetail() : replyTarget();
     if (!m) return;
     if (quick) {
       window.dispatchEvent(new Event(QUICK_FOCUS_EVENT));
@@ -989,9 +1068,10 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     setQuick({ key: ++quickKeySeq.current, seed });
   };
 
-  /** 保存小窗草稿：新回复没写内容不存；编辑已有草稿即使清空也保存 */
+  /** 保存小窗草稿：新回复没写内容不存；编辑已有草稿没改动也不存（否则一开一关就多一份副本） */
   const saveQuickDraft = async (q: QuickState) => {
     if (!q.draftId && !hasQuickContent(q)) return;
+    if (q.draftId && quick && quickUnchanged(q, quick.seed)) return;
     try {
       await api.saveDraft(quickDraft(q));
       void refreshFolders();
@@ -1049,27 +1129,29 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
 
   /** 会话里的草稿卡片：编辑 = 在小窗里继续写 */
   const editDraftCard = (m: MessageDetail) => {
-    if (quick?.seed.draftId === m.id) {
+    if (quick?.seed.draftId === draftIdOf(m)) {
+      api.frontendLog(`click:draft-same ${draftIdOf(m)}（小窗已是这封，只聚焦）`);
       window.dispatchEvent(new Event(QUICK_FOCUS_EVENT));
       return;
     }
-    // 草稿附件不能从服务器草稿还原成本地文件：明确提示，而不是静默丢失
-    if (m.attachments.some((a) => !a.inline)) toast.push(t("draftAttachmentsLost"), "info", undefined, 7000);
+    // 服务器草稿的附件不能还原成本地文件：明确提示。本地草稿的附件路径都还在，不提示。
+    if (!m.id.startsWith("local:") && m.attachments.some((a) => !a.inline)) {
+      toast.push(t("draftAttachmentsLost"), "info", undefined, 7000);
+    }
     if (quick) closeQuick();
     setQuick({ key: ++quickKeySeq.current, seed: seedDraftEdit(m) });
   };
 
   /** 草稿卡片「发送」：小窗正在编辑这封草稿时，就发小窗里的最新内容 */
   const sendDraftCard = async (m: MessageDetail) => {
-    if (quick?.seed.draftId === m.id) return sendQuickNow();
-    // 有附件的草稿不能直接发（附件无法还原），改为在小窗里编辑
-    if (m.attachments.some((a) => !a.inline)) return editDraftCard(m);
-    if (m.to.length === 0) {
-      toast.push(t("noRecipient"), "error");
-      return;
-    }
-    const ok = await sendDraft({
-      id: m.id,
+    if (quick?.seed.draftId === draftIdOf(m)) return sendQuickNow();
+    const id = draftIdOf(m);
+    // 本地草稿以 drafts 表为准（带附件路径、最新的收件人和正文）
+    const local = await api.getDraft(id).catch(() => null);
+    // 旧版同步下来的服务器草稿：附件无法还原，改为在小窗里编辑后再发
+    if (!local && m.attachments.some((a) => !a.inline)) return editDraftCard(m);
+    const draft: Draft = local ?? {
+      id,
       accountId: m.accountId,
       to: m.to,
       cc: m.cc,
@@ -1081,6 +1163,15 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
       inReplyTo: m.inReplyTo,
       references: m.references,
       replyToMessageId: replyOriginOf(m),
+    };
+    if (draft.to.length === 0) {
+      toast.push(t("noRecipient"), "error");
+      return;
+    }
+    const ok = await sendDraft({
+      ...draft,
+      id,
+      replyToMessageId: draft.replyToMessageId ?? replyOriginOf(m),
     });
     if (ok) {
       void refreshFolders();
@@ -1090,12 +1181,23 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
 
   /** 草稿卡片「删除」：直接删除草稿（与草稿箱里的删除一致） */
   const deleteDraftCard = async (m: MessageDetail) => {
-    if (quick?.seed.draftId === m.id) {
+    const id = draftIdOf(m);
+    // 同一封草稿的编辑器（可能是另一份服务器副本）先丢掉，绝不能随后又被自动保存回去
+    if (quick?.seed.kind === "draft" && (quick.seed.draftId === id || quick.seed.threadId === m.threadId)) {
       quickHandle.current = null;
       setQuick(null);
     }
     try {
-      await api.deleteDraft(m.id);
+      if (id !== m.id) {
+        await api.deleteDraft(id);
+      } else {
+        // 其它客户端建的草稿没有本地记录：直接删除服务器上的这一封
+        await api.trash([m.id]);
+      }
+      if (activeId === m.id) {
+        setActiveId(undefined);
+        setActiveSummary(undefined);
+      }
       void refreshFolders();
       void refreshList();
       setReloadNonce((n) => n + 1);
@@ -1106,7 +1208,11 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
 
   // 切换到别的会话（或关闭阅读）时，小窗自动存草稿并关闭
   useEffect(() => {
-    if (quick && quick.seed.threadId !== activeSummary?.threadId) closeQuick();
+    if (quick && quick.seed.threadId !== activeSummary?.threadId) {
+      api.frontendLog(`click:quick-auto-close seed=${quick.seed.threadId} active=${activeSummary?.threadId ?? "-"}`);
+      closeQuick();
+    }
+    if (draftEditor && draftEditor.threadId !== activeSummary?.threadId) closeDraftEditor();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSummary?.threadId]);
 
@@ -1315,15 +1421,20 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
           }
           break;
         case "reply":
+          // 不能让快捷键字符落进刚打开的小窗正文里
+          e.preventDefault();
           readerActions.reply(false);
           break;
         case "replyAll":
+          e.preventDefault();
           readerActions.reply(true);
           break;
         case "forward":
+          e.preventDefault();
           readerActions.forward();
           break;
         case "compose":
+          e.preventDefault();
           openCompose();
           break;
         case "search":
@@ -1469,6 +1580,18 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
       toast.push(String(e), "error");
     } finally {
       window.setTimeout(() => setSyncing(false), 900);
+    }
+  };
+
+  /** ⋯ 菜单「全部设为已读」：当前视图（当前文件夹/统一视图，含搜索条件）里的未读邮件全部标为已读，不受分页限制 */
+  const markAllRead = async () => {
+    try {
+      const n = await api.markAllRead(qMailbox, search.trim() || undefined);
+      if (n > 0) toast.push(t("markAllReadDone", { n }), "success", undefined, 2200);
+      void refreshList();
+      void refreshFolders();
+    } catch (e) {
+      toast.push(String(e), "error");
     }
   };
 
@@ -1623,6 +1746,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
             onClearSelection={() => setSelected(new Set())}
             onBatch={batch}
             onRefresh={() => void doSync()}
+            onMarkAllRead={() => void markAllRead()}
             searchRef={searchRef}
             emptyTitle={t(emptyCopyFor(mailbox)[0])}
             emptyHint={!hasAccounts ? t("noAccountBody") : t(emptyCopyFor(mailbox)[1])}
@@ -1647,6 +1771,34 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
           dark={isDarkNow}
           actions={readerActions}
           quick={quickCtl}
+          draftPane={
+            draftEditor ? (
+              <Compose
+                key={draftEditor.key}
+                embedded
+                snapshot={draftSnap}
+                accounts={activeAccounts}
+                initial={draftEditor.initial}
+                undoSeconds={settings.undoSendSeconds}
+                onClose={closeDraftEditor}
+                onSend={async (d, at) => {
+                  const ok = await sendDraft(d, at);
+                  if (ok) {
+                    draftSnap.current = null;
+                    setDraftEditor(null);
+                    void refreshFolders();
+                    setReloadNonce((n) => n + 1);
+                  }
+                  return ok;
+                }}
+                onDraftSaved={() => {
+                  void refreshFolders();
+                  void refreshList();
+                }}
+                onError={(msg) => toast.push(msg, "error")}
+              />
+            ) : null
+          }
           onRetry={() => setReloadNonce((n) => n + 1)}
           lang={lang}
         />
@@ -1665,17 +1817,6 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
           </div>
         )}
       </div>
-
-      {/* 底部提示栈：发送撤回条在下，归档条依次排在上面，互不遮挡 */}
-      {archives.map((note, j) => (
-        <ArchiveBar
-          key={note.key}
-          offset={undos.length + j}
-          count={note.count}
-          onUndo={() => void undoArchive(note)}
-          onDismiss={() => dropArchive(note.key)}
-        />
-      ))}
 
       {dateReq && (
         <DateArchiveDialog req={dateReq} onCancel={() => setDateReq(null)} onConfirm={() => void confirmArchiveByDate()} />
@@ -1735,17 +1876,6 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
             void refreshList();
           }}
           onSend={sendDraft}
-          onDiscard={async (draftId) => {
-            setCompose(null);
-            if (draftId) {
-              try {
-                await api.deleteDraft(draftId);
-              } catch (e) {
-                toast.push(String(e), "error");
-              }
-            }
-            void refreshList();
-          }}
           onDraftSaved={() => void refreshFolders()}
           onError={(msg) => toast.push(msg, "error")}
         />

@@ -33,6 +33,8 @@ export interface ToastItem {
   message: string;
   kind: ToastKind;
   action?: { label: string; run: () => void };
+  /** 不会自动消失的提示（如发送失败、带重试按钮的）才显示关闭叉号；自动消失的不显示 */
+  sticky: boolean;
 }
 
 interface ToastApi {
@@ -65,7 +67,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       const id = seq.current++;
       // 同一句话只保留一条：忽略数字后文案相同即视为重复（如「已归档 3 封」与「已归档 5 封」），旧的换成新的（重新计时），不叠加；最多同时 3 条
       const key = toastKey(message);
-      setToasts((list) => [...list.filter((t) => toastKey(t.message) !== key).slice(-2), { id, message, kind, action }]);
+      setToasts((list) => [...list.filter((t) => toastKey(t.message) !== key).slice(-2), { id, message, kind, action, sticky: ttl <= 0 }]);
       if (ttl > 0) window.setTimeout(() => dismiss(id), ttl);
       return id;
     },

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MutableRefObject, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { Account, Address, Attachment, Draft, Id } from "../types";
 import { useT } from "../context";
 import { isTauri, onFileDrop, pickFiles, saveDraft, searchContacts, type PickedFile } from "../api";
-import { addressLabel, formatSize, isEmail, parseAddressInput, safeHtml, timeFor, parseLocalDateTime, type TimeOption } from "../utils";
+import { pressClick } from "../click";
+import { addressLabel, avatarColor, formatSize, initials, isEmail, parseAddressInput, safeHtml, timeFor, parseLocalDateTime, type TimeOption } from "../utils";
 import { Icon, type IconName } from "./Icon";
 import { tipAttrs } from "./Tooltip";
 
@@ -25,9 +26,12 @@ interface Props {
   undoSeconds: number;
   onClose: () => void;
   onSend: (draft: Draft, sendAt?: number) => Promise<boolean>;
-  onDiscard: (draftId?: Id) => void;
   onDraftSaved: (id: Id) => void;
   onError: (msg: string) => void;
+  /** 嵌在阅读区里编辑草稿（草稿箱）：没有遮罩、不浮在中间，铺满阅读区；样式和写信窗口一致 */
+  embedded?: boolean;
+  /** 取当前内容：有改动时返回草稿，没改动（或已保存 / 已发送）返回 null。App 切换草稿、关闭时据此决定要不要保存 */
+  snapshot?: MutableRefObject<(() => Draft | null) | null>;
 }
 
 const SIG_OPEN = '<div class="signature" data-sig="1">';
@@ -47,8 +51,7 @@ export function Compose(props: Props) {
   const [showCc, setShowCc] = useState(d0.cc.length > 0 || d0.bcc.length > 0);
   const [subject, setSubject] = useState(d0.subject);
   const [attachments, setAttachments] = useState<PickedFile[]>(d0.attachments);
-  const [version, setVersion] = useState(0);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const [savingDraft, setSavingDraft] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -57,7 +60,6 @@ export function Compose(props: Props) {
   const [sending, setSending] = useState(false);
   const draftIdRef = useRef<Id | undefined>(d0.id);
   const editorRef = useRef<HTMLDivElement | null>(null);
-  const dirtyRef = useRef(false);
 
   const account = accounts.find((a) => a.id === accountId) ?? accounts[0];
 
@@ -91,12 +93,6 @@ export function Compose(props: Props) {
     const acc = accounts.find((a) => a.id === id);
     const sig = editorRef.current?.querySelector<HTMLElement>(".signature");
     if (sig && acc) sig.innerHTML = acc.signature;
-    touch();
-  };
-
-  const touch = () => {
-    dirtyRef.current = true;
-    setVersion((v) => v + 1);
   };
 
   const buildDraft = (): Draft => {
@@ -119,40 +115,31 @@ export function Compose(props: Props) {
     };
   };
 
-  /** 关闭前先保存未落盘的改动：3 秒自动保存还没触发时直接关窗会丢内容 */
-  const closeCompose = async () => {
-    if (hasContent()) {
-      try {
-        const id = await saveDraft(buildDraft());
-        draftIdRef.current = id;
-        props.onDraftSaved(id);
-      } catch (e) {
-        props.onError(String(e));
-      }
-    }
-    props.onClose();
-  };
-
   const hasContent = () => to.length > 0 || cc.length > 0 || subject.trim() !== "" || (editorRef.current?.innerText.trim() ?? "") !== "" || attachments.length > 0;
 
-  // 自动保存：停顿 3 秒后保存草稿
-  useEffect(() => {
-    if (!dirtyRef.current || !hasContent()) return;
-    const timer = window.setTimeout(async () => {
-      setSaveState("saving");
-      try {
-        const id = await saveDraft(buildDraft());
-        draftIdRef.current = id;
-        props.onDraftSaved(id);
-        setSaveState("saved");
-      } catch (e) {
-        setSaveState("idle");
-        props.onError(String(e));
-      }
-    }, 3000);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version]);
+  /** 关闭 = 不保存（编辑已有草稿时保留服务器上的旧内容）。只有点「保存草稿」才落盘。 */
+  const closeCompose = () => props.onClose();
+
+  /** 点「保存草稿」：保存到草稿箱后关闭写信窗口。什么都没写就等同取消（不产生空草稿）。 */
+  const saveAndClose = async () => {
+    if (savingDraft) return;
+    if (!hasContent()) {
+      props.onClose();
+      return;
+    }
+    setSavingDraft(true);
+    try {
+      const d = buildDraft();
+      const id = await saveDraft(d);
+      draftIdRef.current = id;
+      baselineRef.current = contentKey(d);
+      props.onDraftSaved(id);
+      props.onClose();
+    } catch (e) {
+      setSavingDraft(false);
+      props.onError(String(e));
+    }
+  };
 
   // 拖放添加附件（Tauri 能拿到真实路径；浏览器里走 DOM 拖放的文件名）
   useEffect(() => {
@@ -161,7 +148,6 @@ export function Compose(props: Props) {
         ...list,
         ...paths.map((p) => ({ path: p, filename: p.split(/[\\/]/).pop() || p, size: 0 })),
       ]);
-      touch();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -171,7 +157,6 @@ export function Compose(props: Props) {
       const picked = await pickFiles();
       if (picked.length) {
         setAttachments((list) => [...list, ...picked]);
-        touch();
       }
     } catch (e) {
       props.onError(String(e));
@@ -185,8 +170,24 @@ export function Compose(props: Props) {
     const files = Array.from(e.dataTransfer.files);
     if (!files.length) return;
     setAttachments((list) => [...list, ...files.map((f) => ({ path: `mock://${f.name}`, filename: f.name, size: f.size }))]);
-    touch();
   };
+
+  // 嵌入模式：记下打开时的内容，之后有改动才需要保存（只看一眼就关，不产生多余的保存和服务器副本）
+  const contentKey = (d: Draft) =>
+    JSON.stringify([d.accountId, d.to, d.cc, d.bcc, d.subject, d.html, d.attachments.map((a) => a.path)]);
+  const baselineRef = useRef<string | null>(null);
+  const doneRef = useRef(false);
+  useEffect(() => {
+    baselineRef.current = contentKey(buildDraft());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  if (props.snapshot) {
+    props.snapshot.current = () => {
+      if (doneRef.current) return null;
+      const d = buildDraft();
+      return contentKey(d) === baselineRef.current ? null : d;
+    };
+  }
 
   const sendNow = async (sendAt?: number) => {
     if (sending) return;
@@ -198,6 +199,7 @@ export function Compose(props: Props) {
     setSending(true);
     setScheduleOpen(false);
     const ok = await props.onSend(buildDraft(), sendAt);
+    if (ok) doneRef.current = true;
     setSending(false);
     if (!ok) setSendError(t("outboxFailed"));
   };
@@ -223,7 +225,6 @@ export function Compose(props: Props) {
   const exec = (cmd: string, value?: string) => {
     editorRef.current?.focus();
     document.execCommand(cmd, false, value);
-    touch();
   };
 
   const openLink = () => {
@@ -243,15 +244,13 @@ export function Compose(props: Props) {
     }
     editorRef.current?.focus();
     document.execCommand("createLink", false, url);
-    touch();
   };
 
   const sendLabel = t("send");
 
-  return (
-    <div className="modal-backdrop compose-backdrop" onMouseDown={(e) => e.target === e.currentTarget && void closeCompose()}>
+  const panel = (
       <div
-        className={`compose${maximized ? " max" : ""}${dropping ? " dropping" : ""}`}
+        className={`compose${props.embedded ? " compose-embedded" : maximized ? " max" : ""}${dropping ? " dropping" : ""}`}
         role="dialog"
         aria-label={t("compose")}
         onKeyDown={onKey}
@@ -263,18 +262,24 @@ export function Compose(props: Props) {
         onDrop={domDrop}
       >
         <header className="compose-head drag-host">
-          <div className="drag-strip" data-tauri-drag-region aria-hidden="true" />
+          {!props.embedded && <div className="drag-strip" data-tauri-drag-region aria-hidden="true" />}
           <span className="compose-title">
-            {initial.mode === "reply" ? t("replyTitle") : initial.mode === "forward" ? t("forwardTitle") : t("composeTitle")}
+            {initial.mode === "draft"
+              ? t("draftTitle")
+              : initial.mode === "reply"
+                ? t("replyTitle")
+                : initial.mode === "forward"
+                  ? t("forwardTitle")
+                  : t("composeTitle")}
           </span>
           <span className="grow" />
-          <span className="save-state">
-            {saveState === "saving" ? t("draftSaving") : saveState === "saved" ? t("draftSaved") : ""}
-          </span>
-          <button className="icon-btn ghost" onClick={() => setMaximized((v) => !v)} {...tipAttrs(maximized ? t("restore") : t("maximize"))}>
-            <Icon name={maximized ? "minimize" : "maximize"} size={14} />
-          </button>
-          <button className="icon-btn ghost" onClick={() => void closeCompose()} {...tipAttrs(t("closeCompose"))}>
+          <span className="save-state">{savingDraft ? t("draftSaving") : ""}</span>
+          {!props.embedded && (
+            <button className="icon-btn ghost" {...pressClick(() => setMaximized((v) => !v))} {...tipAttrs(maximized ? t("restore") : t("maximize"))}>
+              <Icon name={maximized ? "minimize" : "maximize"} size={14} />
+            </button>
+          )}
+          <button className="icon-btn ghost" {...pressClick(closeCompose)} {...tipAttrs(t("closeCompose"))}>
             <Icon name="x" size={14} />
           </button>
         </header>
@@ -286,7 +291,8 @@ export function Compose(props: Props) {
               <select className="account-select" value={accountId} onChange={(e) => changeAccount(e.target.value)} aria-label={t("fromAccount")}>
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.displayName} &lt;{a.email}&gt;
+                    {/* 名字就是邮箱（没设昵称）时只显示一次，不要「x@y.com <x@y.com>」 */}
+                    {!a.displayName || a.displayName === a.email ? a.email : `${a.displayName} <${a.email}>`}
                   </option>
                 ))}
               </select>
@@ -301,7 +307,6 @@ export function Compose(props: Props) {
             placeholder={t("toPlaceholder")}
             onChange={(v) => {
               setTo(v);
-              touch();
             }}
             extra={
               !showCc ? (
@@ -319,7 +324,6 @@ export function Compose(props: Props) {
                 placeholder={t("toPlaceholder")}
                 onChange={(v) => {
                   setCc(v);
-                  touch();
                 }}
               />
               <RecipientField
@@ -328,7 +332,6 @@ export function Compose(props: Props) {
                 placeholder={t("toPlaceholder")}
                 onChange={(v) => {
                   setBcc(v);
-                  touch();
                 }}
               />
             </>
@@ -341,7 +344,6 @@ export function Compose(props: Props) {
               placeholder={t("subjectPlaceholder")}
               onChange={(e) => {
                 setSubject(e.target.value);
-                touch();
               }}
               aria-label={t("subject")}
             />
@@ -389,7 +391,6 @@ export function Compose(props: Props) {
             aria-multiline="true"
             aria-label={t("bodyPlaceholder")}
             data-placeholder={t("bodyPlaceholder")}
-            onInput={touch}
           />
         </div>
 
@@ -405,7 +406,6 @@ export function Compose(props: Props) {
                   aria-label={t("attachmentRemove")}
                   onClick={() => {
                     setAttachments((list) => list.filter((_, idx) => idx !== i));
-                    touch();
                   }}
                 >
                   <Icon name="x" size={10} />
@@ -431,12 +431,17 @@ export function Compose(props: Props) {
             </span>
           )}
           <span className="grow" />
-          <button className="ghost-btn" onClick={() => props.onDiscard(draftIdRef.current)}>
-            <Icon name="trash" size={14} />
-            {t("discardDraft")}
+          <button
+            className="ghost-btn"
+            {...pressClick(() => void saveAndClose())}
+            disabled={savingDraft}
+            {...tipAttrs(t("saveDraft"))}
+          >
+            <Icon name="save" size={14} />
+            {savingDraft ? t("draftSaving") : t("saveDraft")}
           </button>
           <div className="split-btn">
-            <button className="btn primary" onClick={() => sendNow()} disabled={sending} {...tipAttrs(sendLabel, "⌘↵")}>
+            <button className="btn primary" {...pressClick(() => void sendNow())} disabled={sending} {...tipAttrs(sendLabel, "⌘↵")}>
               <Icon name="send" size={14} />
               {sendLabel}
             </button>
@@ -468,6 +473,12 @@ export function Compose(props: Props) {
           />
         )}
       </div>
+  );
+
+  if (props.embedded) return panel;
+  return (
+    <div className="modal-backdrop compose-backdrop" onMouseDown={(e) => e.target === e.currentTarget && void closeCompose()}>
+      {panel}
     </div>
   );
 }
@@ -608,6 +619,15 @@ function RecipientField(props: { label: string; value: Address[]; placeholder: s
   const [suggest, setSuggest] = useState<Address[]>([]);
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  // 输入法（如搜狗）正在拼写时，输入框里挂着带下划线、未上屏的文字。
+  // 这时点联想项：地址照常加入，但输入法随后会把拼写的文字上屏写回输入框，看起来像没点中。
+  // 所以拼写中点联想项时，先让输入框失焦结束拼写，并丢掉这次上屏的文字。
+  const composingRef = useRef(false);
+  // 输入法拼写中（搜狗等）：它的候选框就贴在光标正下方，会正好盖住联想列表的第一条，
+  // 点下去点的是输入法的候选框，百邮收不到（界面测试实测：候选框 287×64 盖在第一条上）。
+  // 拼写期间把联想列表整体下移，避开候选框。
+  const [composing, setComposing] = useState(false);
+  const dropComposedRef = useRef(false);
 
   useEffect(() => {
     const q = text.trim();
@@ -642,6 +662,26 @@ function RecipientField(props: { label: string; value: Address[]; placeholder: s
     return true;
   };
 
+  /** 点联想项：按下就选中（不等松开，输入法会扣住松开事件，见 click.ts） */
+  const pickSuggest = (a: Address) => {
+    const input = inputRef.current;
+    // 不管有没有检测到「正在拼写」都按拼写处理：搜狗有时不发 compositionstart，
+    // 选中后又把拼音（如「Je」）写回输入框，联想再冒出来，看起来像没选中、要选第二次。
+    // 所以选中后短时间内丢掉一切写回的文字，并失焦一次结束拼写，再把焦点还回来。
+    dropComposedRef.current = true;
+    commit(a);
+    input?.blur();
+    window.setTimeout(() => {
+      dropComposedRef.current = false;
+      setText("");
+      setSuggest([]);
+      if (input) {
+        input.value = "";
+        input.focus();
+      }
+    }, 120);
+  };
+
   const commitText = () => {
     const a = parseAddressInput(text);
     if (a && commit(a)) return true;
@@ -671,7 +711,16 @@ function RecipientField(props: { label: string; value: Address[]; placeholder: s
           className="chip-input"
           value={text}
           placeholder={props.value.length ? "" : props.placeholder}
+          onCompositionStart={() => {
+            composingRef.current = true;
+            setComposing(true);
+          }}
+          onCompositionEnd={() => {
+            composingRef.current = false;
+            setComposing(false);
+          }}
           onChange={(e) => {
+            if (dropComposedRef.current) return;
             const v = e.target.value;
             const a = /[,，;；]$/.test(v) ? parseAddressInput(v.slice(0, -1)) : null;
             if (a && commit(a)) return;
@@ -693,30 +742,45 @@ function RecipientField(props: { label: string; value: Address[]; placeholder: s
               }
             } else if (e.key === "Backspace" && !text && props.value.length) {
               props.onChange(props.value.slice(0, -1));
-            } else if (e.key === "Escape") {
+            } else if (e.key === "Escape" && suggest.length) {
+              // 第一下 Esc 只收起联想列表，不要冒泡到写信窗口的「Esc 关闭」
+              e.stopPropagation();
               setSuggest([]);
             }
           }}
           onBlur={() => {
-            if (text.trim()) commitText();
+            if (!dropComposedRef.current && text.trim()) commitText();
           }}
           aria-label={props.label}
         />
         {suggest.length > 0 && (
-          <div className="popover suggest" role="listbox">
+          <div className={`popover suggest${composing ? " below-ime" : ""}`} role="listbox">
             {suggest.map((a, i) => (
               <button
                 key={a.email}
                 role="option"
                 aria-selected={i === active}
                 className={`pop-item${i === active ? " active" : ""}`}
+                onMouseEnter={() => setActive(i)}
                 onMouseDown={(e) => {
                   e.preventDefault();
-                  commit(a);
+                  if (e.button === 0) pickSuggest(a);
+                }}
+                onClick={(e) => {
+                  if (e.detail === 0) pickSuggest(a);
                 }}
               >
-                <span>{addressLabel(a)}</span>
-                <span className="faint">{a.email}</span>
+                <span className="sg-avatar" style={{ background: avatarColor(a.email) }} aria-hidden="true">
+                  {initials(addressLabel(a))}
+                </span>
+                {a.name && a.name !== a.email ? (
+                  <>
+                    <span className="sg-name">{a.name}</span>
+                    <span className="sg-email faint">{a.email}</span>
+                  </>
+                ) : (
+                  <span className="sg-name">{a.email}</span>
+                )}
               </button>
             ))}
           </div>
