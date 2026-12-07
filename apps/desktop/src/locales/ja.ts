@@ -389,6 +389,8 @@ export const ja: Record<TranslationKey, string> = {
   replyViewExpanded: "拡大",
   replyViewWindow: "作成ウィンドウ",
   senderIconsLabel: "差出人のアイコンを表示",
+  hideDockIconLabel: "Dock のアイコンを隠す",
+  hideDockIconHint: "Dock に 100mail を表示せず、メニューバーに封筒アイコンを表示します。未読数はアイコンの横に表示されます。ウインドウを閉じてもバックグラウンドで受信を続け、メニューバーのアイコンから開けます。",
   senderIconsHint: "一覧では、イニシャルのアバターの代わりに差出人のウェブサイトのアイコンを表示します。アイコンは差出人自身のドメインから Cookie なしで取得します。公共のメールドメインからは取得しません。",
   blockAlsoExisting: "受信済みの {n} 件も同時に処理",
   blockConfirm: "ブロック",

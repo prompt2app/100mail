@@ -654,6 +654,9 @@ pub fn frontend_log(message: String) {
 #[tauri::command]
 pub fn set_dock_badge(window: tauri::WebviewWindow, count: Option<i64>) -> CmdResult<()> {
     let c = count.filter(|n| *n > 0);
+    // 隐藏了程序坞图标时，未读数显示在菜单栏图标旁边
+    #[cfg(target_os = "macos")]
+    crate::tray::set_unread(window.app_handle(), Some(c.unwrap_or(0)));
     #[cfg(not(windows))]
     let r = window.set_badge_count(c);
     // Windows 任务栏不支持数字角标，用叠加图标（任务栏按钮右下角的红色圆点 1–9、9+）

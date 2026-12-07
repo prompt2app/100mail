@@ -456,6 +456,9 @@ pub fn install(app: &AppHandle<Wry>, s: &Settings) {
     }
     #[cfg(not(windows))]
     install_menu_bar(app, s);
+    // macOS：「隐藏程序坞图标」开关（改用菜单栏图标）
+    #[cfg(target_os = "macos")]
+    crate::tray::apply_dock(app, s);
 }
 
 #[cfg(not(windows))]

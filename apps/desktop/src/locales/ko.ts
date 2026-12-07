@@ -389,6 +389,8 @@ export const ko: Record<TranslationKey, string> = {
   replyViewExpanded: "확대",
   replyViewWindow: "작성 창",
   senderIconsLabel: "보낸 사람 아이콘 표시",
+  hideDockIconLabel: "Dock 아이콘 숨기기",
+  hideDockIconHint: "Dock에 100mail을 표시하지 않고 메뉴 막대에 봉투 아이콘을 표시합니다. 읽지 않은 메일 수는 아이콘 옆에 표시됩니다. 창을 닫아도 백그라운드에서 계속 메일을 받으며, 메뉴 막대 아이콘을 클릭해 열 수 있습니다.",
   senderIconsHint: "목록에서 이니셜 아바타 대신 발신자 웹사이트의 아이콘을 표시합니다. 아이콘은 쿠키 없이 발신자 도메인에서 요청하며, 공용 메일 도메인은 요청하지 않습니다.",
   blockAlsoExisting: "이미 받은 {n}통도 함께 처리",
   blockConfirm: "차단",

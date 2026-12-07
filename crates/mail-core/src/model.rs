@@ -490,6 +490,8 @@ pub struct Settings {
     pub show_sender_icons: bool,
     /// 回复邮件默认打开方式（默认小窗）。
     pub reply_view: ReplyView,
+    /// 隐藏程序坞图标（仅 macOS）：开启后只在菜单栏显示图标，关窗口后在后台继续收信。
+    pub hide_dock_icon: bool,
 }
 
 impl Default for Settings {
@@ -507,6 +509,7 @@ impl Default for Settings {
             block_action: BlockAction::Trash,
             show_sender_icons: true,
             reply_view: ReplyView::Quick,
+            hide_dock_icon: false,
         }
     }
 }

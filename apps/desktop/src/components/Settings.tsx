@@ -8,7 +8,7 @@ import { Icon } from "./Icon";
 import { BlocklistTab } from "./BlocklistTab";
 import { RulesTab } from "./RulesTab";
 import { AgentsTab } from "./AgentsTab";
-import { keyCap } from "../platform";
+import { IS_WIN, keyCap } from "../platform";
 import { LANG_OPTIONS } from "../i18n";
 
 type Tab = "accounts" | "general" | "blocklist" | "rules" | "agents" | "shortcuts";
@@ -322,6 +322,11 @@ function GeneralTab({ settings, onChange }: { settings: Settings; onChange: (s: 
       <Row label={t("senderIconsLabel")} hint={t("senderIconsHint")}>
         <Toggle on={settings.showSenderIcons} onChange={(v) => set("showSenderIcons", v)} />
       </Row>
+      {!IS_WIN && (
+        <Row label={t("hideDockIconLabel")} hint={t("hideDockIconHint")}>
+          <Toggle on={!!settings.hideDockIcon} onChange={(v) => set("hideDockIcon", v)} />
+        </Row>
+      )}
       <Row label={t("themeLabel")}>
         <Seg
           value={settings.theme}

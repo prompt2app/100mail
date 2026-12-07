@@ -248,6 +248,8 @@ export interface Settings {
   showSenderIcons: boolean;
   /** 回复 / 回复全部 / 转发 默认打开方式：小窗 / 小窗放大 / 写信窗口（默认小窗） */
   replyView: "quick" | "expanded" | "window";
+  /** 隐藏程序坞图标（仅 macOS）：改用菜单栏图标，关窗口后在后台继续收信 */
+  hideDockIcon?: boolean;
 }
 
 // ---- 事件载荷 ----

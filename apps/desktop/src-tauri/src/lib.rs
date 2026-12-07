@@ -8,7 +8,8 @@ mod commands;
 mod first_click;
 mod menu;
 mod notify;
-#[cfg(windows)]
+// Windows 一直有托盘图标；macOS 只在「隐藏程序坞图标」时放菜单栏图标
+#[cfg(any(windows, target_os = "macos"))]
 mod tray;
 
 use std::sync::Arc;
@@ -208,9 +209,14 @@ fn hide_main(window: &tauri::Window) {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(800)).await;
             let _ = w.hide();
+            #[cfg(target_os = "macos")]
+            tray::on_main_hidden(w.app_handle());
         });
     } else {
         let _ = window.hide();
+        // 开着「隐藏程序坞图标」时，点叉号关窗口后隐藏程序坞图标（最小化不走这里，图标留着）
+        #[cfg(target_os = "macos")]
+        tray::on_main_hidden(window.app_handle());
     }
     tracing::info!("主窗口已隐藏，百邮在后台继续收信");
 }
@@ -222,4 +228,7 @@ pub fn show_main(app: &tauri::AppHandle) {
         let _ = w.show();
         let _ = w.set_focus();
     }
+    // 开着「隐藏程序坞图标」时，窗口打开期间恢复程序坞图标并把百邮切到前台
+    #[cfg(target_os = "macos")]
+    tray::on_main_shown(app);
 }
