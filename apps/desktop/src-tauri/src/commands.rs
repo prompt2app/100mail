@@ -496,7 +496,10 @@ pub async fn unsnooze(state: State<'_, AppState>, message_ids: Vec<String>) -> C
 
 #[tauri::command]
 pub async fn save_attachment(state: State<'_, AppState>, message_id: String, attachment_id: String, dest_path: String) -> CmdResult<()> {
-    engine(&state).save_attachment(&message_id, &attachment_id, &PathBuf::from(dest_path)).map_err(err)
+    let eng = engine(&state);
+    // 大邮件打开时只下了正文：附件没下完就先等它下完
+    eng.ensure_attachments(&message_id).await.map_err(err)?;
+    eng.save_attachment(&message_id, &attachment_id, &PathBuf::from(dest_path)).map_err(err)
 }
 
 /// 可执行或会直接运行脚本/安装器的文件类型：不直接打开，只允许「另存为」。
@@ -547,6 +550,7 @@ fn cleanup_old_attachment_dirs(root: &std::path::Path) {
 #[tauri::command]
 pub async fn open_attachment(app: AppHandle, state: State<'_, AppState>, message_id: String, attachment_id: String) -> CmdResult<()> {
     let eng = engine(&state);
+    eng.ensure_attachments(&message_id).await.map_err(err)?;
     let src = eng.attachment_path(&message_id, &attachment_id).map_err(err)?;
     let info = eng.attachment_info(&message_id, &attachment_id).map_err(err)?;
     // 附件名来自邮件，不可信：只取安全的文件名（去掉路径、控制字符），绝不用原始名拼路径

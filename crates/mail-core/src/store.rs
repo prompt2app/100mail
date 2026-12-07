@@ -108,6 +108,9 @@ pub struct DetailExtra {
     pub text: Option<String>,
     pub has_remote_images: bool,
     pub attachments: Vec<Attachment>,
+    /// 大邮件打开时只下载了正文，附件还没下（后台下载完成后改回 false）
+    #[serde(default)]
+    pub partial: bool,
 }
 
 /// 一批未完成的远程移动/删除（重启后重放用）。`op` 是引擎编码的操作描述。
@@ -458,7 +461,7 @@ impl Store {
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare(
             "SELECT uid, id FROM messages WHERE folder_id = ?1 AND deleted = 0 AND body_raw IS NULL
-               AND has_attachments = 0 AND date >= ?2 ORDER BY date DESC LIMIT ?3",
+               AND date >= ?2 ORDER BY date DESC LIMIT ?3",
         )?;
         let rows = st.query_map(params![folder_id, since_ms, limit], |r| Ok((r.get::<_, i64>(0)? as u32, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

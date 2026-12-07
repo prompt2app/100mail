@@ -563,6 +563,45 @@ impl ImapConn {
             .ok_or_else(|| Error::msg("服务器没有返回邮件正文（可能已被其他客户端删除）"))
     }
 
+    /// 邮件大小和 MIME 结构（RFC822.SIZE + BODYSTRUCTURE），一次往返；不下载正文和附件。
+    pub async fn fetch_structure(&mut self, uid: u32) -> Result<(u64, PartNode)> {
+        let s = self.sess()?;
+        let stream = tmo!(OP_TIMEOUT, s.uid_fetch(uid.to_string(), "(UID RFC822.SIZE BODYSTRUCTURE)"))?;
+        let fetches: Vec<_> = tmo!(OP_TIMEOUT, stream.try_collect::<Vec<_>>())?;
+        let f = fetches
+            .iter()
+            .find(|f| f.bodystructure().is_some())
+            .ok_or_else(|| Error::msg("服务器没有返回邮件结构（可能已被其他客户端删除）"))?;
+        let size = f.size.unwrap_or(0) as u64;
+        let tree = PartNode::from_imap(f.bodystructure().expect("checked"), "");
+        Ok((size, tree))
+    }
+
+    /// 按段号下载邮件的若干部分（`1.2`、`1.2.MIME` 这种写法），一次往返；返回 段号 → 原始字节（未解码）。
+    pub async fn fetch_sections(&mut self, uid: u32, sections: &[String]) -> Result<std::collections::HashMap<String, Vec<u8>>> {
+        use async_imap::imap_proto::{MessageSection, SectionPath};
+        let mut out = std::collections::HashMap::new();
+        if sections.is_empty() {
+            return Ok(out);
+        }
+        let q = format!("({})", sections.iter().map(|x| format!("BODY.PEEK[{x}]")).collect::<Vec<_>>().join(" "));
+        let s = self.sess()?;
+        let stream = tmo!(DATA_TIMEOUT, s.uid_fetch(uid.to_string(), q))?;
+        let fetches: Vec<_> = tmo!(DATA_TIMEOUT, stream.try_collect::<Vec<_>>())?;
+        for sec in sections {
+            let (nums, kind) = match sec.strip_suffix(".MIME") {
+                Some(n) => (n, Some(MessageSection::Mime)),
+                None => (sec.as_str(), None),
+            };
+            let Ok(path): std::result::Result<Vec<u32>, _> = nums.split('.').map(str::parse).collect() else { continue };
+            let sp = SectionPath::Part(path, kind);
+            if let Some(b) = fetches.iter().find_map(|f| f.section(&sp)) {
+                out.insert(sec.clone(), b.to_vec());
+            }
+        }
+        Ok(out)
+    }
+
     /// 给邮件加/去标记，如 `\\Seen`、`\\Flagged`、`\\Answered`。
     pub async fn store_flag(&mut self, uids: &[u32], flag: &str, add: bool) -> Result<()> {
         if uids.is_empty() {
@@ -741,6 +780,112 @@ fn flags_of(f: &async_imap::types::Fetch) -> RemoteFlags {
     r
 }
 
+/// BODYSTRUCTURE 转成的自有结构（不借用 IMAP 响应）。段号按 RFC 3501：顶层 multipart 的子部分为 1、2…，嵌套为 1.2。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PartNode {
+    Multipart { subtype: String, children: Vec<PartNode> },
+    Leaf(LeafPart),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeafPart {
+    /// 段号，如 "1"、"2.1"
+    pub section: String,
+    /// 小写 type/subtype，如 "text/html"
+    pub mime: String,
+    /// 编码后的字节数（BODYSTRUCTURE 的 octets）
+    pub octets: u64,
+    /// Content-Disposition: attachment
+    pub attachment: bool,
+    pub content_id: Option<String>,
+}
+
+impl PartNode {
+    fn from_imap(b: &async_imap::imap_proto::BodyStructure<'_>, prefix: &str) -> PartNode {
+        use async_imap::imap_proto::BodyStructure as B;
+        let leaf = |common: &async_imap::imap_proto::BodyContentCommon<'_>, other: &async_imap::imap_proto::BodyContentSinglePart<'_>| {
+            PartNode::Leaf(LeafPart {
+                section: if prefix.is_empty() { "1".into() } else { prefix.to_string() },
+                mime: format!("{}/{}", common.ty.ty, common.ty.subtype).to_ascii_lowercase(),
+                octets: other.octets as u64,
+                attachment: common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment")),
+                content_id: other.id.as_ref().map(|c| c.trim_matches(|ch| ch == '<' || ch == '>').to_string()),
+            })
+        };
+        match b {
+            B::Multipart { common, bodies, .. } => PartNode::Multipart {
+                subtype: common.ty.subtype.to_ascii_lowercase(),
+                children: bodies
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        let sec = if prefix.is_empty() { (i + 1).to_string() } else { format!("{prefix}.{}", i + 1) };
+                        PartNode::from_imap(c, &sec)
+                    })
+                    .collect(),
+            },
+            B::Basic { common, other, .. } | B::Text { common, other, .. } | B::Message { common, other, .. } => leaf(common, other),
+        }
+    }
+
+    /// 所有叶子（文档顺序）
+    pub fn leaves(&self) -> Vec<&LeafPart> {
+        match self {
+            PartNode::Leaf(l) => vec![l],
+            PartNode::Multipart { children, .. } => children.iter().flat_map(|c| c.leaves()).collect(),
+        }
+    }
+}
+
+/// 打开大邮件时只下载哪些部分：正文（不是附件的 text/*）和小的内嵌图片（有 Content-ID、不超过 `inline_max` 字节）。
+pub fn wanted_leaf(l: &LeafPart, inline_max: u64) -> bool {
+    if l.attachment {
+        return false;
+    }
+    if l.mime.starts_with("text/") {
+        return true;
+    }
+    l.content_id.is_some() && l.mime.starts_with("image/") && l.octets <= inline_max
+}
+
+/// 用下载到的部分拼一封「骨架邮件」交给 mail-parser：结构和原邮件一样，没下载的部分只有 MIME 头、正文为空。
+/// `data` 是 fetch_sections 的结果（键为 "1.2.MIME" / "1.2"）。根节点必须是 multipart。
+pub fn build_skeleton(root: &PartNode, data: &std::collections::HashMap<String, Vec<u8>>) -> Vec<u8> {
+    fn walk(n: &PartNode, data: &std::collections::HashMap<String, Vec<u8>>, out: &mut Vec<u8>, depth: &mut u32) {
+        match n {
+            PartNode::Multipart { subtype, children } => {
+                *depth += 1;
+                let boundary = format!("=_100mail_skel_{depth}");
+                out.extend_from_slice(format!("Content-Type: multipart/{subtype}; boundary=\"{boundary}\"\r\n\r\n").as_bytes());
+                for c in children {
+                    out.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+                    walk(c, data, out, depth);
+                    out.extend_from_slice(b"\r\n");
+                }
+                out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+            }
+            PartNode::Leaf(l) => {
+                match data.get(&format!("{}.MIME", l.section)) {
+                    Some(h) => {
+                        out.extend_from_slice(h);
+                        if !h.ends_with(b"\r\n\r\n") && !h.ends_with(b"\n\n") {
+                            out.extend_from_slice(b"\r\n");
+                        }
+                    }
+                    None => out.extend_from_slice(format!("Content-Type: {}\r\n\r\n", l.mime).as_bytes()),
+                }
+                if let Some(b) = data.get(&l.section) {
+                    out.extend_from_slice(b);
+                }
+            }
+        }
+    }
+    let mut out = b"MIME-Version: 1.0\r\n".to_vec();
+    let mut depth = 0;
+    walk(root, data, &mut out, &mut depth);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -809,5 +954,39 @@ mod batch_tests {
         assert_eq!(header_batch(176, 200), ("176:*".to_string(), true));
         assert_eq!(header_batch(0, 0), ("1:*".to_string(), true));
         assert_eq!(header_batch(5, 1), ("5:*".to_string(), true));
+    }
+
+    #[test]
+    fn skeleton_keeps_body_and_attachment_order_without_attachment_data() {
+        use crate::imap::{build_skeleton, wanted_leaf, LeafPart, PartNode};
+        use std::collections::HashMap;
+        let leaf = |sec: &str, mime: &str, octets: u64, attachment: bool| {
+            PartNode::Leaf(LeafPart { section: sec.into(), mime: mime.into(), octets, attachment, content_id: None })
+        };
+        let tree = PartNode::Multipart {
+            subtype: "mixed".into(),
+            children: vec![
+                PartNode::Multipart {
+                    subtype: "alternative".into(),
+                    children: vec![leaf("1.1", "text/plain", 10, false), leaf("1.2", "text/html", 20, false)],
+                },
+                leaf("2", "application/pdf", 9_000_000, true),
+                leaf("3", "application/pdf", 5_000_000, true),
+            ],
+        };
+        assert_eq!(tree.leaves().iter().filter(|l| wanted_leaf(l, 512 * 1024)).count(), 2);
+        let mut data: HashMap<String, Vec<u8>> = HashMap::new();
+        data.insert("1.1.MIME".into(), b"Content-Type: text/plain; charset=utf-8\r\n\r\n".to_vec());
+        data.insert("1.1".into(), "你好".as_bytes().to_vec());
+        data.insert("1.2.MIME".into(), b"Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n".to_vec());
+        data.insert("1.2".into(), b"PGI+5L2g5aW9PC9iPg==".to_vec()); // <b>你好</b>
+        data.insert("2.MIME".into(), b"Content-Type: application/pdf; name=\"a.pdf\"\r\nContent-Disposition: attachment; filename=\"a.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n".to_vec());
+        data.insert("3.MIME".into(), b"Content-Type: application/pdf; name=\"b.pdf\"\r\nContent-Disposition: attachment; filename=\"b.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n".to_vec());
+        let skel = build_skeleton(&tree, &data);
+        let p = crate::mime::parse_body(&skel);
+        assert!(p.html.as_deref().unwrap_or("").contains("<b>你好</b>"), "{:?}", p.html);
+        assert_eq!(p.text.as_deref().map(str::trim), Some("你好"));
+        let names: Vec<_> = p.attachments.iter().map(|a| (a.filename.as_str(), a.data.len())).collect();
+        assert_eq!(names, vec![("a.pdf", 0), ("b.pdf", 0)]);
     }
 }

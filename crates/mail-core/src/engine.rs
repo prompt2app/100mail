@@ -39,8 +39,16 @@ const POLL_INTERVAL: Duration = Duration::from_secs(60);
 /// 所以每 10 秒重新 SELECT 一次 INBOX 看 UIDNEXT，有新邮件就立即收取（验证码不用等一分钟）。
 const INBOX_CHECK: Duration = Duration::from_secs(10);
 /// 同步进行超过这么久时，「立即收取」会放弃这一轮重新开始（电脑睡眠唤醒后旧连接已断，要等很久才超时）。
-/// 每次同步收件箱后预取正文的最多封数（最近 3 天、不带附件、还没下载过正文的）。
+/// 每次同步收件箱后预取正文的最多封数（最近 3 天、还没下载过正文的；带附件的大邮件只预取正文）。
 const PREFETCH_BODIES: i64 = 10;
+/// 大于这个大小、带附件的邮件，打开时先只下载正文（和小的内嵌图片），附件在后台下载。
+/// 实测腾讯企业邮箱 21MB 的邮件整封下载约 6 秒，只下正文约 0.6 秒。
+const PARTIAL_BODY_MIN: u64 = 1024 * 1024;
+/// 部分下载时一并下载的内嵌图片（有 Content-ID）上限，更大的当附件处理。
+const PARTIAL_INLINE_MAX: u64 = 512 * 1024;
+/// 正在后台补下载附件的邮件（防止同一封重复下载）
+static FULL_BODY_JOBS: std::sync::LazyLock<std::sync::Mutex<HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
 /// 同步进行超过这么久时，「立即收取」会放弃这一轮重新开始的阈值。
 const STUCK_SYNC: Duration = Duration::from_secs(8);
 
@@ -659,14 +667,15 @@ impl Engine {
         }
         let t0 = std::time::Instant::now();
         let mut n = 0;
-        for (uid, id) in list {
-            let Ok(raw) = conn.fetch_raw(uid).await else { break };
+        for (_uid, id) in list {
             let Ok(Some(m)) = self.store.get_message(&id) else { continue };
             if m.body_raw.is_some() {
                 continue;
             }
-            if self.store_body(m, &raw).is_ok() {
-                n += 1;
+            // 带附件的大邮件只预取正文（约 0.5 秒），附件等打开时在后台下载
+            match self.download_body_on(conn, m).await {
+                Ok(_) => n += 1,
+                Err(_) => break,
             }
         }
         tracing::info!("预取正文 {n} 封（{} ms）", t0.elapsed().as_millis());
@@ -976,7 +985,7 @@ impl Engine {
         let from = if last_uid == 0 { info.uidnext.saturating_sub(INITIAL_WINDOW).max(1) } else { last_uid + 1 };
         // 收件箱：按序号核对最后 30 封。QQ 偶尔 UID FETCH n:* 看不到刚到的新邮件（EXISTS 已经加 1），
         // 序号能拿到它的 UID，后面按 UID 单独拉。只取比游标大的，避免把本地刚移走、服务器还没移完的邮件拉回来。
-        let mut extra_uids: Option<String> = None;
+        let mut extra_uids: Option<Vec<u32>> = None;
         if rf.role == FolderRole::Inbox && last_uid > 0 && info.exists > 0 {
             match conn.recent_uids_by_seq(info.exists, 30).await {
                 Ok(uids) => {
@@ -984,7 +993,7 @@ impl Engine {
                     missing.sort_unstable();
                     if !missing.is_empty() {
                         tracing::info!("收件箱按序号发现新邮件 UID {:?}（游标 {last_uid}，服务器报 UIDNEXT {}）", missing, info.uidnext);
-                        extra_uids = Some(missing.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(","));
+                        extra_uids = Some(missing);
                     }
                 }
                 Err(e) => tracing::warn!("按序号核对收件箱失败：{e}"),
@@ -1011,14 +1020,18 @@ impl Engine {
             if last_batch {
                 // 范围拉取漏掉的新邮件（见上面按序号核对），按 UID 单独拉，和范围结果合并处理
                 if let Some(extra) = extra_uids.take() {
+                    // 范围拉取已经拿到的不再重拉：腾讯企业邮箱拉一封带大附件的邮件头要 5 秒以上，重拉一遍新邮件就晚到 5 秒
                     let got: HashSet<u32> = headers.iter().map(|h| h.uid).collect();
-                    let more = conn.fetch_headers_set(&extra, from).await?;
-                    let more: Vec<RemoteHeader> = more.into_iter().filter(|h| !got.contains(&h.uid)).collect();
-                    if !more.is_empty() {
-                        tracing::info!("按 UID 补拉到 {} 封新邮件", more.len());
+                    let need: Vec<String> = extra.iter().filter(|u| !got.contains(u)).map(|u| u.to_string()).collect();
+                    if !need.is_empty() {
+                        let more = conn.fetch_headers_set(&need.join(","), from).await?;
+                        let more: Vec<RemoteHeader> = more.into_iter().filter(|h| !got.contains(&h.uid)).collect();
+                        if !more.is_empty() {
+                            tracing::info!("按 UID 补拉到 {} 封新邮件", more.len());
+                        }
+                        headers.extend(more);
+                        headers.sort_by_key(|h| h.uid);
                     }
-                    headers.extend(more);
-                    headers.sort_by_key(|h| h.uid);
                 }
             }
             for h in &headers {
@@ -1407,29 +1420,137 @@ impl Engine {
         let cred = self.credential(&acc).await?;
         let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
         conn.select(&folder.folder.path).await?;
-        let raw = conn.fetch_raw(m.uid).await?;
+        let t0 = std::time::Instant::now();
+        let res = self.download_body_on(&mut conn, m).await;
         conn.logout().await;
+        if let Ok(m) = &res {
+            tracing::info!("下载正文（{}）{} ms", if m.extra.partial { "只下正文，附件稍后" } else { "整封" }, t0.elapsed().as_millis());
+        }
+        res
+    }
+
+    /// 在已 SELECT 好的连接上下载正文。带附件的大邮件只下正文部分和小内嵌图，附件留到后台（见 complete_partial）。
+    async fn download_body_on(&self, conn: &mut ImapConn, m: StoredMessage) -> Result<StoredMessage> {
+        if m.summary.has_attachments {
+            match conn.fetch_structure(m.uid).await {
+                Ok((size, tree)) if size > PARTIAL_BODY_MIN && matches!(tree, crate::imap::PartNode::Multipart { .. }) => {
+                    let mut secs = Vec::new();
+                    let mut skipped = Vec::new();
+                    for l in tree.leaves() {
+                        secs.push(format!("{}.MIME", l.section));
+                        if crate::imap::wanted_leaf(l, PARTIAL_INLINE_MAX) {
+                            secs.push(l.section.clone());
+                        } else {
+                            // base64 编码后约是原文件的 4/3：用来显示附件大小
+                            skipped.push(l.octets * 3 / 4);
+                        }
+                    }
+                    let data = conn.fetch_sections(m.uid, &secs).await?;
+                    let skel = crate::imap::build_skeleton(&tree, &data);
+                    return self.store_body_with(m, &skel, Some(&skipped));
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("读取邮件结构失败，改为整封下载：{e}"),
+            }
+        }
+        let raw = conn.fetch_raw(m.uid).await?;
         self.store_body(m, &raw)
     }
 
+    /// 后台补下载只下了正文的邮件（附件）。同一封同时只下一次。
+    pub fn complete_partial(self: &Arc<Self>, id: &str) {
+        if !FULL_BODY_JOBS.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string()) {
+            return;
+        }
+        let this = Arc::clone(self);
+        let id = id.to_string();
+        tokio::spawn(async move {
+            let t0 = std::time::Instant::now();
+            let res = this.fetch_full_body(&id).await;
+            FULL_BODY_JOBS.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            match res {
+                Ok(()) => tracing::info!("后台下载附件完成（{} ms）", t0.elapsed().as_millis()),
+                Err(e) => tracing::warn!("后台下载附件失败，打开附件时再试：{e}"),
+            }
+        });
+    }
+
+    async fn fetch_full_body(&self, id: &str) -> Result<()> {
+        let m = self.store.get_message(id)?.ok_or_else(|| Error::msg("邮件不存在或已删除"))?;
+        if !m.extra.partial {
+            return Ok(());
+        }
+        let folder = self.store.get_folder(&m.summary.folder_id)?.ok_or_else(|| Error::msg("文件夹不存在"))?;
+        let acc = self.store.get_account(&m.summary.account_id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+        let cred = self.credential(&acc).await?;
+        let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+        conn.select(&folder.folder.path).await?;
+        let raw = conn.fetch_raw(m.uid).await;
+        conn.logout().await;
+        // 下载期间邮件可能被改了（已读、置顶）：用最新的记录写回
+        let latest = self.store.get_message(id)?.unwrap_or(m);
+        self.store_body(latest, &raw?)?;
+        Ok(())
+    }
+
+    /// 打开 / 保存附件前确保附件已下载：只下了正文的邮件，先等后台下载（或自己下载）完成。
+    pub async fn ensure_attachments(self: &Arc<Self>, message_id: &str) -> Result<()> {
+        let m = self.store.get_message(message_id)?.ok_or_else(|| Error::msg("邮件不存在"))?;
+        if !m.extra.partial {
+            return Ok(());
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        loop {
+            let running = FULL_BODY_JOBS.lock().unwrap_or_else(|e| e.into_inner()).contains(message_id);
+            if !running {
+                // 没有后台任务（或刚失败）：自己下载
+                return self.fetch_full_body(message_id).await;
+            }
+            if std::time::Instant::now() > deadline {
+                return Err(Error::msg("附件还在下载，请稍后再试"));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            if !self.store.get_message(message_id)?.map(|m| m.extra.partial).unwrap_or(false) {
+                return Ok(());
+            }
+        }
+    }
+
     /// 把下载到的原文解析后存进本地（正文 HTML、纯文本、附件缓存）。
-    fn store_body(&self, mut m: StoredMessage, raw: &[u8]) -> Result<StoredMessage> {
+    fn store_body(&self, m: StoredMessage, raw: &[u8]) -> Result<StoredMessage> {
+        self.store_body_with(m, raw, None)
+    }
+
+    /// `skipped`：部分下载时没下载的附件（按文档顺序）的估计大小；这些附件在骨架里正文为空，不写缓存文件。
+    fn store_body_with(&self, mut m: StoredMessage, raw: &[u8], skipped: Option<&[u64]>) -> Result<StoredMessage> {
         let parsed = mime::parse_body(raw);
         let dir = self.cache_dir.join(cache_key(&m.summary.id));
         std::fs::create_dir_all(&dir)?;
         let mut atts = Vec::new();
+        let mut k = 0;
         for a in &parsed.attachments {
-            let p = dir.join(a.index.to_string());
-            std::fs::write(&p, &a.data)?;
+            let mut size = a.data.len() as i64;
+            let pending = match skipped {
+                Some(sk) if a.data.is_empty() && k < sk.len() => {
+                    size = sk[k] as i64;
+                    k += 1;
+                    true
+                }
+                _ => false,
+            };
+            if !pending {
+                std::fs::write(dir.join(a.index.to_string()), &a.data)?;
+            }
             atts.push(Attachment {
                 id: a.index.to_string(),
                 filename: a.filename.clone(),
                 mime_type: a.mime_type.clone(),
-                size: a.data.len() as i64,
+                size,
                 inline: a.inline,
                 content_id: a.content_id.clone(),
             });
         }
+        m.extra.partial = k > 0;
         m.extra.attachments = atts;
         m.extra.text = parsed.text.clone();
         m.summary.has_attachments = m.extra.attachments.iter().any(|a| !a.inline);
@@ -1630,6 +1751,9 @@ impl Engine {
         }
         let settings = self.store.get_settings()?;
         let mut m = self.ensure_body(id).await?;
+        if m.extra.partial {
+            self.complete_partial(id);
+        }
         if settings.mark_read_on_open && !m.summary.seen {
             self.apply_op(vec![id.to_string()], RemoteOp::Flag { flag: "\\Seen", add: true }, |m| m.summary.seen = true)?;
             m = self.store.get_message(id)?.unwrap_or(m);
@@ -1638,7 +1762,7 @@ impl Engine {
         Ok(self.to_detail(m, allow))
     }
 
-    pub async fn get_thread(&self, thread_id: &str) -> Result<Vec<MessageDetail>> {
+    pub async fn get_thread(self: &Arc<Self>, thread_id: &str) -> Result<Vec<MessageDetail>> {
         if let Some(draft_id) = thread_id.strip_prefix("local:") {
             if let Some(row) = self.store.get_draft(draft_id)? {
                 return Ok(vec![self.local_draft_detail(draft_id, &row)?]);
@@ -1652,6 +1776,9 @@ impl Engine {
         for m in msgs {
             let id = m.summary.id.clone();
             let full = self.ensure_body(&id).await.unwrap_or(m);
+            if full.extra.partial {
+                self.complete_partial(&id);
+            }
             out.push(self.to_detail(full, allow));
         }
         Ok(out)
@@ -3251,7 +3378,10 @@ impl Engine {
         let cred = self.credential(&acc).await?;
         let mut files = read_draft_files(draft)?;
         if let Some(src) = &draft.forward_attachments_from {
-            let m = self.ensure_body(src).await?;
+            self.ensure_body(src).await?;
+            // 原邮件可能只下了正文（大附件还没下）：转发前必须把附件下完，否则会悄悄漏掉附件
+            self.ensure_attachments(src).await?;
+            let m = self.store.get_message(src)?.ok_or_else(|| Error::msg("原邮件不存在或已删除"))?;
             let dir = self.cache_dir.join(cache_key(src));
             for a in m.extra.attachments.iter().filter(|a| !a.inline) {
                 if let Ok(data) = std::fs::read(dir.join(&a.id)) {
