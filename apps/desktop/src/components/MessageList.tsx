@@ -89,7 +89,7 @@ interface Props {
 
 // 固定行高虚拟滚动（标准档）：分组标题 30px，邮件行 62px，按界面大小系数缩放（第 9 节）
 const HEADER_H = 36; // 第 35 节：分组标题上方留白约 16px
-const ROW_H = 68; // 第 35 节：行高 68px
+const ROW_H = 70; // 第 40 节：行高 70px（三行各 20px + 上下 5px，参照 Spark 留白）
 const OVERSCAN = 6;
 
 type Flat = { kind: "header"; key: string; label: string; count: number } | { kind: "row"; m: MessageSummary };
@@ -373,12 +373,12 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
           )}
           {!showSearch && (
             <button className="r2-ibtn r15-ibtn r40-search" onClick={() => setSearchOpen(true)} {...tipAttrs(t("search"), "/")}>
-              <Icon name="search" size={22} />
+              <Icon name="search" size={18} />
             </button>
           )}
           {!showSearch && (
             <button className="r2-ibtn r15-ibtn" onClick={props.onCompose} {...tipAttrs(t("compose"), "C")}>
-              <Icon name="compose" size={20} />
+              <Icon name="compose" size={17} />
             </button>
           )}
           {!showSearch && (
@@ -395,7 +395,7 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
                 }}
                 {...tipAttrs(t("listMoreMenu"))}
               >
-                <Icon name="more" size={20} />
+                <Icon name="more" size={17} />
               </button>
               {moreOpen && (
                 <div className="popover r15-viewmenu r15-more" role="menu" onClick={(e) => e.stopPropagation()}>

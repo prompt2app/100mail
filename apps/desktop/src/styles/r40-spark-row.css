@@ -1,0 +1,148 @@
+/* 第 40 节：列表选中效果参考 Spark，悬停按钮图标缩小。本文件最后引入（main.tsx）。 */
+
+/* 选中：淡蓝底 + 左侧 4px 蓝竖条；悬停选中行不再变深，保持同一种蓝 */
+:root[data-theme="light"] .list-pane .vlist .row.active,
+:root[data-theme="light"] .list-pane .vlist .row.selected,
+:root[data-theme="light"] .list-pane .vlist .row.active.selected,
+:root[data-theme="light"] .list-pane .vlist .row.active:hover,
+:root[data-theme="light"] .list-pane .vlist .row.selected:hover {
+  background: #dfecfd;
+  box-shadow: inset 4px 0 0 #1f62d6;
+}
+:root[data-theme="dark"] .list-pane .vlist .row.active,
+:root[data-theme="dark"] .list-pane .vlist .row.selected,
+:root[data-theme="dark"] .list-pane .vlist .row.active.selected,
+:root[data-theme="dark"] .list-pane .vlist .row.active:hover,
+:root[data-theme="dark"] .list-pane .vlist .row.selected:hover {
+  background: #1f3147;
+  box-shadow: inset 4px 0 0 #4a8af0;
+}
+
+/* 悬停竖排 ✓ ○ 🗑：图标 15px → 12px、线条更细、颜色更淡；点击区域不变（26×22） */
+.list-pane .vlist .row-left .hover-btn.tri svg {
+  width: 12px !important;
+  height: 12px !important;
+  stroke-width: 1.6;
+}
+.list-pane .vlist .row-left .hover-btn.tri {
+  color: #9aa1ab;
+}
+.list-pane .vlist .row-left .hover-btn.tri:hover {
+  color: var(--accent);
+}
+
+/* ---------- 列表更清爽（参照 Spark）----------
+   原来三行文字行距只有 17~18px，挤在 68px 里；摘要、时间用深灰，整屏显得密。
+   改为：行高 70px（MessageList ROW_H），三行各 20px、上下 5px；头像 30 → 26px；
+   已读主题常规字重、近黑；摘要 / 时间 / 分组标题统一浅灰。未读蓝点、加粗不变。 */
+.list-pane .vlist .row {
+  padding-top: calc(5px * var(--ui-scale));
+  padding-bottom: calc(5px * var(--ui-scale));
+}
+.list-pane .vlist .row-top,
+.list-pane .vlist .row-subject-line,
+.list-pane .vlist .row-snippet {
+  height: calc(20px * var(--ui-scale));
+}
+.list-pane .vlist .row-from,
+.list-pane .vlist .row-from-text,
+.list-pane .vlist .row-time,
+.list-pane .vlist .row-time-group .row-time,
+.list-pane .vlist .row-subject,
+.list-pane .vlist .row-snippet {
+  line-height: calc(20px * var(--ui-scale));
+}
+.list-pane .vlist .row-meta {
+  bottom: calc(5px * var(--ui-scale));
+  height: calc(20px * var(--ui-scale));
+}
+.list-pane .vlist .row-avatar {
+  width: calc(26px * var(--ui-scale));
+  height: calc(26px * var(--ui-scale));
+  margin-left: calc(2px * var(--ui-scale));
+  font-size: calc(11px * var(--ui-scale));
+}
+
+:root[data-theme="light"] .list-pane .vlist .row-from,
+:root[data-theme="light"] .list-pane .vlist .row-from-text,
+:root[data-theme="light"] .list-pane .vlist .row.unread .row-from,
+:root[data-theme="light"] .list-pane .vlist .row.unread .row-from-text,
+:root[data-theme="light"] .list-pane .vlist .row.unread .row-subject {
+  color: #1d1d1f;
+}
+:root[data-theme="light"] .list-pane .vlist .row-subject {
+  color: #2c2f35;
+}
+:root[data-theme="light"] .list-pane .vlist .row-snippet,
+:root[data-theme="light"] .list-pane .vlist .row-time,
+:root[data-theme="light"] .list-pane .vlist .row-time-group .row-time {
+  color: #8e939b;
+}
+:root[data-theme="light"] .list-pane .vlist .group-label,
+:root[data-theme="light"] .list-pane .group-label {
+  color: #8e939b;
+}
+:root[data-theme="light"] .list-pane .vlist .row-subject-line .thread-count {
+  background: #ececee;
+  color: #7c818a;
+}
+:root[data-theme="light"] .list-pane .vlist .row:not(.active):not(.selected):hover {
+  background: #ebebed;
+}
+
+/* 悬停竖排 ✓ ○ 🗑 上下更紧凑：每个按钮 22px → 17px 高，整组居中、无间隙（用户：「上下紧凑些」） */
+.list-pane .vlist .row-left {
+  justify-content: center;
+  gap: 0;
+}
+.list-pane .vlist .row-left .hover-btn.tri {
+  height: calc(17px * var(--ui-scale));
+  min-height: calc(17px * var(--ui-scale));
+  max-height: calc(17px * var(--ui-scale));
+}
+
+/* 选中行是淡蓝底，浅灰图标看不清：选中时 ✓ ○ 🗑 加深（用户：「选中邮件的时候，这几个按钮加黑」） */
+:root[data-theme="light"] .list-pane .vlist .row.active .row-left .hover-btn.tri,
+:root[data-theme="light"] .list-pane .vlist .row.selected .row-left .hover-btn.tri {
+  color: #3d4450;
+}
+:root[data-theme="dark"] .list-pane .vlist .row.active .row-left .hover-btn.tri,
+:root[data-theme="dark"] .list-pane .vlist .row.selected .row-left .hover-btn.tri {
+  color: #d5dae1;
+}
+:root[data-theme] .list-pane .vlist .row.active .row-left .hover-btn.tri:hover,
+:root[data-theme] .list-pane .vlist .row.selected .row-left .hover-btn.tri:hover {
+  color: var(--accent);
+}
+
+/* ---------- 列表顶部小一号（用户：「顶部这块小一号，包括按钮，开关小一些」）----------
+   标题 15 → 14px、副标题 12 → 11px；图标按钮 32 → 28px、图标约 20 → 17px；
+   「只看未读」开关轨道 32×12 → 26×10，滑块 18 → 15px。 */
+:root .list-pane .list-head.r2-head.r15-head .list-title {
+  font-size: calc(14px * var(--ui-scale));
+}
+:root .list-pane .list-head.r2-head.r15-head .list-sub {
+  font-size: calc(11px * var(--ui-scale));
+}
+:root .list-pane .list-head.r2-head.r15-head .r15-ibtn {
+  width: calc(28px * var(--ui-scale));
+  height: calc(28px * var(--ui-scale));
+}
+/* 按钮里的图标大小由 MessageList 里 <Icon size> 决定（行内样式，CSS 改不动）：搜索 18、写信 / 更多 17 */
+:root .list-pane .list-head.r2-head.r15-head .r15-switch {
+  width: calc(26px * var(--ui-scale));
+  height: calc(10px * var(--ui-scale));
+}
+:root .list-pane .list-head.r2-head.r15-head .r15-switch-knob {
+  top: calc(-2.5px * var(--ui-scale));
+  left: calc(-2px * var(--ui-scale));
+  width: calc(15px * var(--ui-scale));
+  height: calc(15px * var(--ui-scale));
+}
+:root .list-pane .list-head.r2-head.r15-head .r15-switch-knob svg {
+  width: calc(7px * var(--ui-scale));
+  height: calc(7px * var(--ui-scale));
+}
+:root .list-pane .list-head.r2-head.r15-head .r15-switch.on .r15-switch-knob {
+  transform: translateX(calc(15px * var(--ui-scale)));
+}

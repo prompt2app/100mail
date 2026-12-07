@@ -82,6 +82,7 @@ export const ja: Record<TranslationKey, string> = {
   emptyAllHint: "すべてのアカウントにまだメールがありません。",
   noSearchResults: "一致するメールはありません",
   selectedCount: "{n} 件選択中",
+  pasteImageTooBig: "画像「{name}」は 10MB を超えています。圧縮してから貼り付けるか、添付ファイルとして追加してください。",
   clearSelection: "選択を解除",
   loadingMore: "読み込み中…",
   draftLabel: "下書き",

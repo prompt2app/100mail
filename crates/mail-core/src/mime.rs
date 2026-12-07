@@ -222,9 +222,21 @@ pub fn build_message(from: &Address, draft: &Draft, files: &[OutgoingFile], mess
     }
     let text = draft.text.clone().unwrap_or_else(|| crate::sanitize::html_to_text(&draft.html));
     let html = if draft.html.trim().is_empty() { crate::sanitize::text_to_html(&text) } else { draft.html.clone() };
-    let body = MultiPart::alternative()
+    // 正文里粘贴的图片（data:image/...;base64）改成 cid 内嵌附件：多数邮箱网页版会拦掉 data: 图片
+    let (html, inline) = extract_inline_images(&html);
+    let alt = MultiPart::alternative()
         .singlepart(SinglePart::plain(text))
         .singlepart(SinglePart::html(html));
+    let body = if inline.is_empty() {
+        alt
+    } else {
+        let mut related = MultiPart::related().multipart(alt);
+        for img in inline {
+            let ct = ContentType::parse(&img.mime_type).unwrap_or(ContentType::parse("image/png").expect("static mime"));
+            related = related.singlepart(Attachment::new_inline_with_name(img.cid, img.filename).body(img.data, ct));
+        }
+        related
+    };
     let msg = if files.is_empty() {
         b.multipart(body)
     } else {
@@ -238,9 +250,136 @@ pub fn build_message(from: &Address, draft: &Draft, files: &[OutgoingFile], mess
     msg.map_err(|e| Error::msg(format!("邮件构建失败：{e}")))
 }
 
+/// 正文内嵌图片（从 data: URI 拆出来的）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineImage {
+    pub cid: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub data: Vec<u8>,
+}
+
+/// 把 HTML 里 `src="data:image/<类型>;base64,<数据>"` 的图片换成 `src="cid:<id>"`，返回新 HTML 和拆出的图片。
+/// 只认 src 属性（单引号或双引号）；解码失败的保持原样。
+pub fn extract_inline_images(html: &str) -> (String, Vec<InlineImage>) {
+    let mut out = String::with_capacity(html.len());
+    let mut images = Vec::new();
+    let mut rest = html;
+    let batch = uuid::Uuid::new_v4().simple().to_string();
+    loop {
+        // 找下一个 src= 后紧跟引号 + data:image/
+        let Some(pos) = find_data_src(rest) else {
+            out.push_str(rest);
+            break;
+        };
+        let (before, from_quote) = rest.split_at(pos);
+        let quote = from_quote.as_bytes()[0] as char;
+        let uri_start = &from_quote[1..];
+        let Some(end) = uri_start.find(quote) else {
+            out.push_str(rest);
+            break;
+        };
+        let uri = &uri_start[..end];
+        let after = &uri_start[end + 1..];
+        out.push_str(before);
+        match decode_data_image(uri) {
+            Some((mime_type, data)) => {
+                let n = images.len() + 1;
+                let cid = format!("img{n}.{batch}@100mail");
+                let ext = mime_type.strip_prefix("image/").unwrap_or("png").split('+').next().unwrap_or("png");
+                let ext = if ext == "jpeg" { "jpg" } else { ext };
+                out.push(quote);
+                out.push_str("cid:");
+                out.push_str(&cid);
+                out.push(quote);
+                images.push(InlineImage { cid, filename: format!("image{n}.{ext}"), mime_type, data });
+            }
+            None => {
+                out.push(quote);
+                out.push_str(uri);
+                out.push(quote);
+            }
+        }
+        rest = after;
+    }
+    (out, images)
+}
+
+/// 返回 `src=` 之后那个引号的位置（引号后面是 data:image/）。
+fn find_data_src(s: &str) -> Option<usize> {
+    let lower = s.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(i) = lower[from..].find("src=") {
+        let q = from + i + 4;
+        let b = lower.as_bytes();
+        if q < b.len() && (b[q] == b'"' || b[q] == b'\'') && lower[q + 1..].starts_with("data:image/") {
+            return Some(q);
+        }
+        from = q;
+    }
+    None
+}
+
+fn decode_data_image(uri: &str) -> Option<(String, Vec<u8>)> {
+    use base64::Engine;
+    let rest = uri.get(5..)?; // 去掉 "data:"
+    let (meta, payload) = rest.split_once(',')?;
+    let mut parts = meta.split(';');
+    let mime_type = parts.next()?.trim().to_ascii_lowercase();
+    if !mime_type.starts_with("image/") || !meta.to_ascii_lowercase().split(';').any(|p| p.trim() == "base64") {
+        return None;
+    }
+    let cleaned: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
+    let data = base64::engine::general_purpose::STANDARD.decode(cleaned.as_bytes()).ok()?;
+    if data.is_empty() {
+        return None;
+    }
+    Some((mime_type, data))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_images_become_cid_parts() {
+        let html = r#"<p>看图</p><img src="data:image/png;base64,aGVsbG8=" style="max-width:100%"><img src='data:image/jpeg;base64,d29y bGQ='><img src="https://x/y.png">"#;
+        let (out, imgs) = extract_inline_images(html);
+        assert_eq!(imgs.len(), 2);
+        assert_eq!(imgs[0].data, b"hello");
+        assert_eq!(imgs[0].mime_type, "image/png");
+        assert_eq!(imgs[0].filename, "image1.png");
+        assert_eq!(imgs[1].data, b"world");
+        assert_eq!(imgs[1].filename, "image2.jpg");
+        assert!(out.contains(&format!("src=\"cid:{}\"", imgs[0].cid)), "{out}");
+        assert!(out.contains(&format!("src='cid:{}'", imgs[1].cid)), "{out}");
+        assert!(out.contains(r#"src="https://x/y.png""#));
+        assert!(!out.contains("data:image"));
+    }
+
+    #[test]
+    fn bad_data_uri_is_left_alone() {
+        let html = r#"<img src="data:image/png;base64,@@@">"#;
+        let (out, imgs) = extract_inline_images(html);
+        assert!(imgs.is_empty());
+        assert_eq!(out, html);
+    }
+
+    #[test]
+    fn message_with_pasted_image_is_multipart_related() {
+        let from = Address { name: None, email: "a@b.com".into() };
+        let draft = Draft {
+            to: vec![Address { name: None, email: "c@d.com".into() }],
+            subject: "s".into(),
+            html: r#"<p>hi</p><img src="data:image/png;base64,aGVsbG8=">"#.into(),
+            ..Default::default()
+        };
+        let raw = String::from_utf8(build_message(&from, &draft, &[], None).unwrap().formatted()).unwrap();
+        assert!(raw.contains("multipart/related"), "{raw}");
+        assert!(raw.contains("Content-ID: <img1."), "{raw}");
+        assert!(raw.contains("cid:img1."), "{raw}");
+        assert!(!raw.contains("data:image"), "{raw}");
+    }
 
     #[test]
     fn attachment_names_are_reduced_to_a_safe_basename() {

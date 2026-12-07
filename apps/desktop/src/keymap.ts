@@ -32,7 +32,7 @@ export const DEFAULTS: Record<KeyAction, string[]> = {
 };
 
 /** 不能分配的键：被固定快捷键占用或没有意义 */
-const RESERVED = new Set(["Escape", "g", "Tab", "Shift", "Meta", "Control", "Alt", "CapsLock"]);
+const RESERVED = new Set(["Escape", "g", "ArrowUp", "ArrowDown", "Tab", "Shift", "Meta", "Control", "Alt", "CapsLock"]);
 
 const KEY = "100mail.keymap";
 export const KEYMAP_EVENT = "mail:keymap";

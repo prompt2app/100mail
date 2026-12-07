@@ -7,6 +7,7 @@ import { useT, useToast } from "../context";
 import { pickFiles } from "../api";
 import { pressClick } from "../click";
 import { escapeHtml, parseAddressInput } from "../utils";
+import { handleEditorPaste } from "../pasteImage";
 import { Icon } from "./Icon";
 import { tipAttrs } from "./Tooltip";
 
@@ -22,6 +23,8 @@ export interface QuickState {
   /** 新回复使用的签名 HTML；切换发件账号时据此替换。编辑草稿时为 undefined（签名已在 tail 里） */
   sig?: string;
   text: string;
+  /** 用户写的部分的 HTML（可含粘贴的图片）；没有时由 text 生成 */
+  html?: string;
   tail: string;
   /** 草稿字段：发件账号、收件人、主题、引用头等；html 由 quickHtml 拼出 */
   base: Draft;
@@ -54,9 +57,16 @@ export const QUICK_FOCUS_EVENT = "mail:quick-focus";
 
 /** 正文 HTML：用户文字（段落）+ 签名与引用。 */
 export function quickHtml(q: QuickState): string {
-  const para = q.text ? `<p>${escapeHtml(q.text).replace(/\n/g, "<br>")}</p>` : "<p><br></p>";
-  return para + q.tail;
+  return userHtml(q) + q.tail;
 }
+
+/** 用户写的部分：有编辑器 HTML 用它，否则由纯文本生成 */
+function userHtml(q: Pick<QuickState, "text" | "html">): string {
+  if (q.html !== undefined && (q.html.trim() !== "" || !q.text)) return q.html.trim() ? q.html : "<p><br></p>";
+  return q.text ? `<p>${escapeHtml(q.text).replace(/\n/g, "<br>")}</p>` : "<p><br></p>";
+}
+
+const hasImage = (q: Pick<QuickState, "html">) => /<img\b/i.test(q.html ?? "");
 
 /** 小窗内容转成草稿（保存 / 发送 / 弹出共用） */
 export function quickDraft(q: QuickState): Draft {
@@ -66,7 +76,7 @@ export function quickDraft(q: QuickState): Draft {
 /** 有可保存的内容：正文或附件任一不为空。
  *  收件人、引用是回复/转发时自动填的，不算内容——否则点一下就关掉也会留下一封空草稿。 */
 export function hasQuickContent(q: QuickState): boolean {
-  return q.text.trim() !== "" || q.base.attachments.length > 0;
+  return q.text.trim() !== "" || hasImage(q) || q.base.attachments.length > 0;
 }
 
 const addressKey = (list: Address[]) => list.map((a) => `${a.name ?? ""}<${a.email}>`).join("\u0000");
@@ -77,6 +87,7 @@ const attachKey = (list: Draft["attachments"]) => list.map((a) => a.path).join("
 export function quickUnchanged(q: QuickState, seed: QuickState): boolean {
   return (
     q.text === seed.text &&
+    (q.html ?? "") === (seed.html ?? "") &&
     q.tail === seed.tail &&
     q.base.accountId === seed.base.accountId &&
     q.base.subject === seed.base.subject &&
@@ -88,7 +99,7 @@ export function quickUnchanged(q: QuickState, seed: QuickState): boolean {
 }
 
 /** 把已存草稿的 HTML 拆成「用户文字」和「签名与引用」：编辑时只改文字部分，引用与签名原样保留。 */
-export function quickFromDraftHtml(html: string, fallbackText: string): { text: string; tail: string } {
+export function quickFromDraftHtml(html: string, fallbackText: string): { text: string; html?: string; tail: string } {
   if (!html.trim()) return { text: fallbackText, tail: "" };
   const marks = ['<div class="signature"', '<div class="quote-meta"'];
   let cut = -1;
@@ -98,7 +109,8 @@ export function quickFromDraftHtml(html: string, fallbackText: string): { text: 
   }
   const head = cut >= 0 ? html.slice(0, cut) : html;
   const tail = cut >= 0 ? html.slice(cut) : "";
-  return { text: htmlToPlain(head), tail };
+  // 正文里有图片时保留 HTML，编辑时图片还在；纯文字草稿仍按文字编辑
+  return { text: htmlToPlain(head), html: /<img\b/i.test(head) ? head : undefined, tail };
 }
 
 /** 简单的 HTML → 纯文本：换行保留，标签去掉 */
@@ -131,7 +143,7 @@ export function QuickReply({ seed, accounts, handle, onClose, onSend, onPopOut, 
   const toast = useToast();
   const [q, setQ] = useState<QuickState>(seed);
   const [full, setFull] = useState(!!initialFull);
-  const bodyRef = useRef<HTMLTextAreaElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   // 发送、关闭等按钮按下即触发：输入法会扣住松开事件，等 click 要点两次（见 click.ts）
   const sendClick = pressClick(onSend);
   const closeClick = pressClick(onClose);
@@ -141,12 +153,21 @@ export function QuickReply({ seed, accounts, handle, onClose, onSend, onPopOut, 
   handle.current = () => q;
 
   // 切换视图后正文重新挂载：焦点放回正文，光标放到末尾
+  // 正文是可编辑 div（为了能粘贴图片）：挂载时把当前内容写进去，之后由用户输入驱动，不随渲染回写
   useEffect(() => {
     const el = bodyRef.current;
     if (!el) return;
+    const cur = handle.current?.() ?? q;
+    const h = cur.html ?? (cur.text ? escapeHtml(cur.text).replace(/\n/g, "<br>") : "");
+    el.innerHTML = h;
     el.focus();
-    const n = el.value.length;
-    el.setSelectionRange(n, n);
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    r.collapse(false);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [full]);
 
   // 小窗已打开时再次触发回复，只把焦点放回正文
@@ -197,7 +218,7 @@ export function QuickReply({ seed, accounts, handle, onClose, onSend, onPopOut, 
     setQ((s) => ({ ...s, base: { ...s.base, attachments: s.base.attachments.filter((_, j) => j !== i) } }));
 
   const subject = q.base.subject || t("noSubject");
-  const canSend = q.text.trim() !== "" || q.base.attachments.length > 0;
+  const canSend = hasQuickContent(q);
 
   // 编辑草稿时主题也要能改：回复/转发沿用原主题，不给输入框
   const subjectRow =
@@ -221,14 +242,34 @@ export function QuickReply({ seed, accounts, handle, onClose, onSend, onPopOut, 
     </>
   );
 
+  /** 编辑器内容 → 状态：text 用于判断是否为空、草稿纯文本；html 原样发送（含图片） */
+  const syncBody = () => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const text = el.innerText.replace(/\n$/, "");
+    const empty = !text.trim() && !el.querySelector("img");
+    patch({ text: empty ? "" : text, html: empty ? "" : el.innerHTML });
+  };
+
   const body = (cls: string) => (
-    <textarea
+    <div
       ref={bodyRef}
-      className={cls}
-      value={q.text}
-      placeholder={t("qrBodyPlaceholder")}
+      className={`${cls} qr-editor`}
+      contentEditable
+      suppressContentEditableWarning
+      role="textbox"
+      aria-multiline="true"
+      data-placeholder={t("qrBodyPlaceholder")}
+      data-empty={!q.text.trim() && !hasImage(q) ? "" : undefined}
       aria-label={t("qrBodyPlaceholder")}
-      onChange={(e) => patch({ text: e.target.value })}
+      onInput={syncBody}
+      onPaste={(e) =>
+        handleEditorPaste(e, {
+          plainText: true,
+          onTooBig: (name) => toast.push(t("pasteImageTooBig", { name }), "error"),
+          onChange: syncBody,
+        })
+      }
     />
   );
 

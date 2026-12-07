@@ -6,6 +6,7 @@ import { pressClick } from "../click";
 import { addressLabel, avatarColor, formatSize, initials, isEmail, parseAddressInput, safeHtml, timeFor, parseLocalDateTime, type TimeOption } from "../utils";
 import { Icon, type IconName } from "./Icon";
 import { tipAttrs } from "./Tooltip";
+import { handleEditorPaste } from "../pasteImage";
 
 export type ComposeMode = "new" | "reply" | "forward" | "draft";
 
@@ -115,7 +116,7 @@ export function Compose(props: Props) {
     };
   };
 
-  const hasContent = () => to.length > 0 || cc.length > 0 || subject.trim() !== "" || (editorRef.current?.innerText.trim() ?? "") !== "" || attachments.length > 0;
+  const hasContent = () => to.length > 0 || cc.length > 0 || subject.trim() !== "" || (editorRef.current?.innerText.trim() ?? "") !== "" || !!editorRef.current?.querySelector("img") || attachments.length > 0;
 
   /** 关闭 = 不保存（编辑已有草稿时保留服务器上的旧内容）。只有点「保存草稿」才落盘。 */
   const closeCompose = () => props.onClose();
@@ -391,6 +392,8 @@ export function Compose(props: Props) {
             aria-multiline="true"
             aria-label={t("bodyPlaceholder")}
             data-placeholder={t("bodyPlaceholder")}
+            // 粘贴截图 / 图片：插在光标处，发送时转成内嵌图片；其他内容照常粘贴（保留格式）
+            onPaste={(e) => handleEditorPaste(e, { plainText: false, onTooBig: (name) => props.onError(t("pasteImageTooBig", { name })) })}
           />
         </div>
 

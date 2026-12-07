@@ -16,7 +16,10 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   }, [onClose]);
 
   const rows: [string, string][] = [
-    ...KEY_ACTIONS.map((x): [string, string] => [keysFor(x.id).map(keyLabel).join(" / "), t(x.label)]),
+    ...KEY_ACTIONS.map((x): [string, string] => [
+      [...keysFor(x.id), ...(x.id === "next" ? ["ArrowDown"] : x.id === "prev" ? ["ArrowUp"] : [])].map(keyLabel).join(" / "),
+      t(x.label),
+    ]),
     ["g i", t("shortcutInbox")],
     ["Esc", t("shortcutClose")],
   ];

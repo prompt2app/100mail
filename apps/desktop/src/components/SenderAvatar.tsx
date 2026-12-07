@@ -48,9 +48,17 @@ interface Props {
   enabled: boolean;
 }
 
+/** 公共邮箱域名（qq.com 等）后端不取网站图标（个人发件人不该显示邮箱商的图标），
+ *  但邮箱商自己的官方发件地址应显示官方图标：用应用自带的图标，不发网络请求。 */
+const OFFICIAL_SENDER_ICONS: Record<string, string> = {
+  "10000@qq.com": "/providers/qqmail.png", // QQ邮箱团队
+};
+
 export function SenderAvatar({ className, email, initials, color, enabled }: Props) {
-  const domain = senderDomain(email);
-  const icon = useSenderIcon(domain, enabled);
+  const official = enabled ? OFFICIAL_SENDER_ICONS[email.trim().toLowerCase()] : undefined;
+  const domain = official ? null : senderDomain(email);
+  const fetched = useSenderIcon(domain, enabled);
+  const icon = official ?? fetched;
   const [broken, setBroken] = useState(false);
   // 换了发件人后重新尝试
   useEffect(() => setBroken(false), [icon]);

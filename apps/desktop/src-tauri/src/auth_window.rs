@@ -251,13 +251,15 @@ mod tests {
 
 type CmdResult<T> = Result<T, String>;
 
+// 必须是 async 命令：Windows 上在同步命令里建窗口会让 WebView2 死锁，
+// 窗口白屏、标题栏按钮无响应、关不掉（TB LHZP-3467）。async 命令跑在异步线程上，不占主线程。
 #[tauri::command]
-pub fn open_auth_window(app: AppHandle, provider: String, lang: Option<String>) -> CmdResult<()> {
+pub async fn open_auth_window(app: AppHandle, provider: String, lang: Option<String>) -> CmdResult<()> {
     open(&app, &provider, lang.as_deref().unwrap_or("zh"))
 }
 
 #[tauri::command]
-pub fn close_auth_window(app: AppHandle) -> CmdResult<()> {
+pub async fn close_auth_window(app: AppHandle) -> CmdResult<()> {
     close(&app);
     Ok(())
 }

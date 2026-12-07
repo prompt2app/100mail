@@ -500,3 +500,31 @@
   max-height: 32%;
   padding: 10px 0 12px;
 }
+
+/* 正文改为可编辑 div（为了能粘贴图片）：保留 textarea 时的外观 */
+.qr-editor {
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.qr-editor[data-empty]::before {
+  content: attr(data-placeholder);
+  color: var(--faint);
+  pointer-events: none;
+  position: absolute;
+}
+.qr-editor p,
+.qr-editor div {
+  margin: 0;
+}
+.qr-editor img,
+.editor img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 6px 0;
+  border-radius: 6px;
+}

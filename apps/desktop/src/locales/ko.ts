@@ -82,6 +82,7 @@ export const ko: Record<TranslationKey, string> = {
   emptyAllHint: "모든 계정에 아직 메일이 없습니다.",
   noSearchResults: "일치하는 메일을 찾을 수 없습니다",
   selectedCount: "{n}개 선택됨",
+  pasteImageTooBig: "이미지 \"{name}\"이(가) 10MB를 넘습니다. 압축한 뒤 붙여 넣거나 첨부 파일로 추가하세요.",
   clearSelection: "선택 해제",
   loadingMore: "더 불러오는 중…",
   draftLabel: "임시 저장",

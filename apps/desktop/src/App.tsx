@@ -1021,13 +1021,14 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
 
   /** 编辑已有草稿：正文文字放进小窗，签名与引用原样保留 */
   const seedDraftEdit = (m: MessageDetail): QuickState => {
-    const { text, tail } = quickFromDraftHtml(m.html ?? "", m.text ?? "");
+    const { text, html, tail } = quickFromDraftHtml(m.html ?? "", m.text ?? "");
     const localId = draftIdOf(m);
     return {
       kind: "draft",
       threadId: m.threadId,
       draftId: localId,
       text,
+      html,
       tail,
       base: {
         accountId: m.accountId,
@@ -1379,7 +1380,10 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
       const move = (next: MessageSummary | undefined) => {
         if (next) openMessage(next);
       };
-      switch (actionForKey(key) ?? key) {
+      // ↑ / ↓ 固定为上一封 / 下一封（和 Spark 一样，不占用可自定义的 J / K），直接打开显示正文。
+      // 不带 Shift：Shift+方向键留给系统（如阅读区选中文字）
+      const arrow = !e.shiftKey && (key === "ArrowDown" ? "next" : key === "ArrowUp" ? "prev" : null);
+      switch (arrow || (actionForKey(key) ?? key)) {
         case "next":
           e.preventDefault();
           move(items[Math.min(items.length - 1, idx + 1)] ?? items[0]);
