@@ -103,6 +103,8 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
   const rowH = ROW_H * scale;
 
   // ---- 扁平化：分组标题 + 行，并计算每个元素的 top ----
+  // 过了零点要重新分组：「今天/昨天」的标题和整组归档的日期范围都按当天算，不能沿用昨天的分组
+  const dayKey = new Date().toDateString();
   const { flat, offsets, total } = useMemo(() => {
     const groups = groupMessages(items, "pinned", props.pinnedFirst !== false);
     const flatList: Flat[] = [];
@@ -119,7 +121,8 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
       }
     }
     return { flat: flatList, offsets: offs, total: y };
-  }, [items, headerH, rowH, props.pinnedFirst]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, headerH, rowH, props.pinnedFirst, dayKey]);
 
   const [scrollTop, setScrollTop] = useState(0);
   const [viewH, setViewH] = useState(600);

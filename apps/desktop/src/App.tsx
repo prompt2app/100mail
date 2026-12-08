@@ -774,6 +774,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
 
   /** 按日期归档：先统计数量（范围是当前视图，含未加载的邮件）→ 确认框 → 执行后出撤销条 */
   const requestArchiveByDate = async (req: DateArchiveRequest) => {
+    api.frontendLog(`click:archive-by-date-ask ${req.desc} after=${req.range.after ?? "-"} before=${req.range.before ?? "-"}`);
     try {
       const c = await api.countByDate(mailbox, req.range, true);
       if (c.count === 0) {
@@ -790,8 +791,22 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     const req = dateReq;
     if (!req) return;
     setDateReq(null);
+    api.frontendLog(`click:archive-by-date ${req.desc} after=${req.range.after ?? "-"} before=${req.range.before ?? "-"} count=${req.count}`);
+    // 和单封归档一样先从列表拿掉：正在看的那封在范围里就换到下一封，
+    // 否则阅读区还拿着已移走的旧 id 重新加载，报「邮件不存在或已删除」
+    const inRange = (m: MessageSummary) =>
+      !m.pinned && (req.range.after === undefined || m.date >= req.range.after) && (req.range.before === undefined || m.date < req.range.before);
+    const gone = listRef.current.items.filter(inRange);
+    const goneIds = gone.map((m) => m.id);
+    if (goneIds.length) {
+      afterRemove(goneIds, gone);
+      removeItems(goneIds);
+    }
     try {
-      await api.archiveByDate(req.mailbox, req.range, true);
+      const r = await api.archiveByDate(req.mailbox, req.range, true);
+      api.frontendLog(`archive-by-date done moved=${r.moved}`);
+      if (r.moved > 0) toast.push(t("archivedLabel", { n: r.moved }), "success", undefined, 2600);
+      else toast.push(t("dateArchiveNone"), "info", undefined, 2600);
       void refreshList();
       void refreshFolders();
     } catch (e) {
