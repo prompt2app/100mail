@@ -2541,3 +2541,123 @@ async fn rule_crud_validation_pause_and_remove() {
     assert!(h.engine.list_rules().unwrap().is_empty());
     assert!(h.engine.remove_rule(&rule.id).is_err());
 }
+
+// ---------------------------------------------------------------- UID 稀疏的服务器（163 等）
+
+fn sent_ids(h: &Harness) -> Vec<MessageSummary> {
+    let q = ListQuery { mailbox: MailboxRef::Role { role: FolderRole::Sent, account_id: None }, search: None, unread_only: false, offset: 0, limit: 500, threaded: false };
+    h.engine.list_messages(&q).unwrap().items
+}
+
+/// 往已发送里放 n 封、每封之间 UID 跳 gap（163 的已发送 UID 像 1555060760 这样稀疏）
+fn add_sparse_sent(h: &Harness, n: usize, gap: u32, tag: &str) {
+    for i in 0..n {
+        h.fake.skip_uids("Sent Messages", gap);
+        h.fake.add("Sent Messages", &msg_raw(&format!("{tag}{i}"), "tester@example.com", &format!("Message-ID: <{tag}{i}@x>\r\n"), "x"), &["\\Seen"]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sparse_uids_first_sync_gets_recent_messages() {
+    let h = setup().await;
+    // 原来按「UIDNEXT 往前 300 个 UID」取，范围里只有最后一封；按 25 个 UID 一批拉要几千次 FETCH
+    add_sparse_sent(&h, 8, 20_000, "s");
+    let before = h.fake.count("UID FETCH");
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert_eq!(sent_ids(&h).len(), 8, "已发送应同步到全部 8 封");
+    let fetches = h.fake.count("UID FETCH") - before;
+    assert!(fetches < 20, "UID 稀疏时不该按 UID 范围一批批空拉：{fetches} 次 UID FETCH");
+
+    // 之后新发的（UID 又跳了一大段）也要很快拉到
+    add_sparse_sent(&h, 2, 50_000, "n");
+    let before = h.fake.count("UID FETCH");
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert_eq!(sent_ids(&h).len(), 10);
+    let fetches = h.fake.count("UID FETCH") - before;
+    assert!(fetches < 20, "增量同步也不该空拉：{fetches} 次 UID FETCH");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sparse_uids_backfill_once_for_folders_synced_by_old_version() {
+    let h = setup().await;
+    add_sparse_sent(&h, 6, 20_000, "b");
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert_eq!(sent_ids(&h).len(), 6);
+    // 模拟老版本同步过的状态：游标已经在最后，本地却没有邮件；也没做过补拉
+    let fid = folder_id(&h.account, "Sent Messages");
+    let last = *h.fake.uids("Sent Messages").last().unwrap();
+    h.engine.store().clear_folder(&fid).unwrap();
+    h.engine.store().update_folder_sync(&fid, 1000, last).unwrap();
+    assert_eq!(sent_ids(&h).len(), 0);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert_eq!(sent_ids(&h).len(), 6, "应补拉回最近的邮件");
+    // 只补一次：本地再清空也不会再补
+    h.engine.store().clear_folder(&fid).unwrap();
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert_eq!(sent_ids(&h).len(), 0, "补拉每个文件夹只做一次");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dense_uids_still_sync_by_range() {
+    let h = setup().await;
+    for i in 0..30 {
+        h.fake.add("INBOX", &msg_raw(&format!("连续{i}"), "a@example.com", &format!("Message-ID: <d{i}@x>\r\n"), "x"), &[]);
+    }
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert_eq!(inbox_ids(&h).len(), 30);
+    h.fake.add("INBOX", &msg_raw("新邮件", "a@example.com", "Message-ID: <d-new@x>\r\n", "x"), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert_eq!(inbox_ids(&h).len(), 31);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_user_folder() {
+    let h = setup().await;
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let f = h.engine.create_folder(&h.account.id, " 项目资料 ").await.unwrap();
+    assert_eq!(f.name, "项目资料");
+    assert_eq!(f.role, FolderRole::Other);
+    // 服务器上按修改版 UTF-7 建好
+    assert!(h.fake.state.lock().unwrap().folders.contains_key(&mail_core::imap::encode_mailbox_name("项目资料")));
+    // 本地马上能看到；同步一轮后还在、名字正确
+    assert!(h.engine.list_folders(Some(&h.account.id)).unwrap().iter().any(|x| x.name == "项目资料"));
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert_eq!(h.engine.list_folders(Some(&h.account.id)).unwrap().iter().filter(|x| x.name == "项目资料").count(), 1);
+    // 重名、空名、非法字符都拒绝
+    assert!(h.engine.create_folder(&h.account.id, "项目资料").await.is_err());
+    assert!(h.engine.create_folder(&h.account.id, "  ").await.is_err());
+    assert!(h.engine.create_folder(&h.account.id, "a/b").await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn contacts_list_and_with_search() {
+    let h = setup().await;
+    h.fake.add("INBOX", &msg_raw("一", "张三 <zhang@example.com>", "Message-ID: <c1@x>\r\n", "1"), &[]);
+    h.fake.add("INBOX", &msg_raw("二", "张三 <zhang@example.com>", "Message-ID: <c2@x>\r\n", "2"), &[]);
+    h.fake.add("INBOX", &msg_raw("三", "李四 <li@example.com>", "Message-ID: <c3@x>\r\n", "3"), &[]);
+    // 自己发给张三的（已发送里）
+    h.fake.add(
+        "Sent Messages",
+        "From: tester@example.com\r\nTo: 张三 <zhang@example.com>\r\nSubject: 回复张三\r\nMessage-ID: <c4@x>\r\nDate: Mon, 01 Jun 2026 11:00:00 +0800\r\n\r\nhi\r\n",
+        &["\\Seen"],
+    );
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let all = h.engine.list_contacts("").unwrap();
+    let zhang = all.iter().position(|c| c.email == "zhang@example.com").expect("张三在通讯录里");
+    let li = all.iter().position(|c| c.email == "li@example.com").expect("李四在通讯录里");
+    assert!(zhang < li, "往来多的排前面");
+    assert_eq!(all[zhang].name.as_deref(), Some("张三"));
+    assert_eq!(all[zhang].count, 3, "收到 2 封 + 已发送里发给他 1 封");
+    assert!(all.iter().all(|c| c.email != "tester@example.com"), "自己不算联系人");
+    // 按名字、邮箱搜
+    assert_eq!(h.engine.list_contacts("李").unwrap().len(), 1);
+    assert_eq!(h.engine.list_contacts("ZHANG@").unwrap().len(), 1);
+    // 往来邮件：收到的 + 发给他的
+    let q = ListQuery { mailbox: MailboxRef::Everything { account_id: None }, search: Some("with:zhang@example.com".into()), unread_only: false, offset: 0, limit: 50, threaded: false };
+    let subjects: Vec<String> = h.engine.list_messages(&q).unwrap().items.into_iter().map(|m| m.subject).collect();
+    assert_eq!(subjects.len(), 3, "{subjects:?}");
+    assert!(subjects.iter().any(|s| s == "回复张三"));
+    // 删除
+    h.engine.delete_contact("Zhang@Example.com").unwrap();
+    assert!(h.engine.list_contacts("zhang").unwrap().is_empty());
+}

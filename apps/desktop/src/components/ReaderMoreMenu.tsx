@@ -95,6 +95,7 @@ export function ReaderMoreMenu({ summary, folders, inSent, hasMessageId, senderD
           ) : (
             <Item icon="forward" label={t("toolForward")} onClick={() => pick("forward")} />
           )}
+          <Item icon="clock" label={t("toolSnooze")} onClick={() => pick("snooze")} />
           <Sep />
 
           <SubGroup id="block" sub={sub} setSub={setSub} icon="block" label={t("rmBlock")} wide>

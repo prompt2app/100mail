@@ -130,6 +130,13 @@ impl Fake {
         st.folders.get_mut(folder).unwrap().msgs.retain(|m| m.uid != uid);
     }
 
+    /// 下一封的 UID 往后跳 n（模拟 163 等 UID 稀疏的服务器）。
+    #[allow(dead_code)]
+    fn skip_uids(&self, folder: &str, n: u32) {
+        let mut st = self.state.lock().unwrap();
+        st.folders.get_mut(folder).unwrap().uidnext += n;
+    }
+
     /// 服务器收到过多少次某个 UID 子命令，例如 count("UID MOVE")。
     fn count(&self, cmd: &str) -> usize {
         self.state.lock().unwrap().counts.get(cmd).copied().unwrap_or(0)
@@ -311,6 +318,18 @@ fn search_key(t: &[String], i: &mut usize, m: &FMsg) -> bool {
             a || b
         }
         "ALL" => true,
+        "UID" => {
+            let set = t.get(*i).cloned().unwrap_or_default();
+            *i += 1;
+            set.split(',').any(|part| match part.split_once(':') {
+                Some((a, "*")) => m.uid >= a.parse().unwrap_or(1),
+                Some((a, b)) => {
+                    let (a, b): (u32, u32) = (a.parse().unwrap_or(1), b.parse().unwrap_or(0));
+                    (a.min(b)..=a.max(b)).contains(&m.uid)
+                }
+                None => part.parse() == Ok(m.uid),
+            })
+        }
         "DELETED" => m.flags.contains("\\Deleted"),
         "HEADER" => {
             *i += 1; // 字段名
@@ -552,6 +571,25 @@ async fn serve_imap(sock: tokio::net::TcpStream, state: Arc<Mutex<FState>>) {
                     }
                     _ => out.extend(format!("{tag} BAD unsupported UID command\r\n").as_bytes()),
                 }
+            }
+            "FETCH" => {
+                // 按序号 FETCH（如 `271:300 (UID)`），收件箱按序号核对、初次同步取最后 300 封用
+                let Some(sel) = selected.clone() else {
+                    out.extend(format!("{tag} NO no mailbox selected\r\n").as_bytes());
+                    if w.write_all(&out).await.is_err() {
+                        break;
+                    }
+                    continue;
+                };
+                let st = state.lock().unwrap();
+                let msgs = &st.folders[&sel].msgs;
+                let (set, items) = args.split_once(' ').unwrap_or((args, ""));
+                for n in parse_set(set, msgs.len() as u32) {
+                    if let Some(m) = msgs.get((n as usize).wrapping_sub(1)) {
+                        out.extend(fetch_line(n as usize, m, items));
+                    }
+                }
+                out.extend(ok(tag));
             }
             "EXPUNGE" => out.extend(ok(tag)),
             "APPEND" => {

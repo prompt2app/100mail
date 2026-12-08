@@ -235,6 +235,12 @@ pub async fn list_folders(state: State<'_, AppState>, account_id: Option<String>
     engine(&state).list_folders(account_id.as_deref()).map_err(err)
 }
 
+/// 新建文件夹（侧栏账号右键 / 「+」）
+#[tauri::command]
+pub async fn create_folder(state: State<'_, AppState>, account_id: String, name: String) -> CmdResult<Folder> {
+    engine(&state).create_folder(&account_id, &name).await.map_err(err)
+}
+
 #[tauri::command]
 pub async fn sync_now(state: State<'_, AppState>, account_id: Option<String>) -> CmdResult<()> {
     engine(&state).sync_now(account_id.as_deref());
@@ -614,6 +620,16 @@ pub async fn retry_send(state: State<'_, AppState>, outbox_id: String) -> CmdRes
 }
 
 // ---------- 联系人与设置 ----------
+
+#[tauri::command]
+pub async fn list_contacts(state: State<'_, AppState>, query: String) -> CmdResult<Vec<mail_core::model::Contact>> {
+    engine(&state).list_contacts(&query).map_err(err)
+}
+
+#[tauri::command]
+pub async fn delete_contact(state: State<'_, AppState>, email: String) -> CmdResult<()> {
+    engine(&state).delete_contact(&email).map_err(err)
+}
 
 #[tauri::command]
 pub async fn search_contacts(state: State<'_, AppState>, prefix: String) -> CmdResult<Vec<Address>> {

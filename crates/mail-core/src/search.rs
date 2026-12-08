@@ -13,6 +13,8 @@ pub enum Filter {
     From(String),
     To(String),
     Cc(String),
+    /// 和某人的往来邮件：发件人、收件人或抄送里有他（通讯录「往来邮件」用）
+    With(String),
     Subject(String),
     HasAttachments,
     /// 文件夹角色名（inbox / sent / drafts / trash / junk / archive / all / other）
@@ -39,7 +41,7 @@ struct Tok {
     quoted_start: bool,
 }
 
-const KEYS: &[&str] = &["from", "to", "cc", "subject", "has", "in", "is", "since", "before"];
+const KEYS: &[&str] = &["from", "to", "cc", "with", "subject", "has", "in", "is", "since", "before"];
 
 fn tokenize(input: &str) -> Vec<Tok> {
     let mut out = Vec::new();
@@ -146,7 +148,8 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 fn filter_for(key: &str, value: &str, now_ms: i64) -> Option<Filter> {
     let v = value.trim();
     match key {
-        "from" | "to" | "cc" | "subject" if v.is_empty() => None,
+        "from" | "to" | "cc" | "with" | "subject" if v.is_empty() => None,
+        "with" => Some(Filter::With(v.into())),
         "from" => Some(Filter::From(v.into())),
         "to" => Some(Filter::To(v.into())),
         "cc" => Some(Filter::Cc(v.into())),

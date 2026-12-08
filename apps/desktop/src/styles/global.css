@@ -188,7 +188,7 @@ kbd {
   border-radius: 50%;
   border: 1.5px solid var(--accent);
   border-right-color: transparent;
-  animation: spin 0.8s linear infinite;
+  animation: spin 1.6s linear infinite;
   flex: none;
 }
 

@@ -44,8 +44,7 @@ import type {
   Settings,
   ServerConfig,
   CliAccess,
-  CliStatus,
-} from "./types";
+  CliStatus, Contact } from "./types";
 
 export const isTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -72,6 +71,7 @@ export const updateAccount = (account: Account, password?: string) =>
 export const removeAccount = (accountId: Id) => call<void>("remove_account", { accountId });
 export const listAccounts = () => call<Account[]>("list_accounts");
 export const listFolders = (accountId?: Id) => call<Folder[]>("list_folders", { accountId });
+export const createFolder = (accountId: Id, name: string) => call<Folder>("create_folder", { accountId, name });
 export const syncNow = (accountId?: Id) => call<void>("sync_now", { accountId });
 
 // ---------------------------------------------------------------------------
@@ -119,6 +119,8 @@ export const sendMail = (draft: Draft, sendAt?: number) => call<OutboxItem>("sen
 export const cancelSend = (outboxId: Id) => call<Draft>("cancel_send", { outboxId });
 export const listOutbox = () => call<OutboxItem[]>("list_outbox");
 export const retrySend = (outboxId: Id) => call<void>("retry_send", { outboxId });
+export const listContacts = (query: string) => call<Contact[]>("list_contacts", { query });
+export const deleteContact = (email: string) => call<void>("delete_contact", { email });
 export const searchContacts = (prefix: string) => call<Address[]>("search_contacts", { prefix });
 
 // ---------------------------------------------------------------------------

@@ -33,6 +33,7 @@ import { MENU_IDS, onMenu, setMenuState, type MenuHandlers } from "./menu";
 import { PALETTE_EVENT, READER_CMD_EVENT } from "./commands";
 import { Toasts, UndoBar } from "./components/Feedback";
 import { BlockDialog, type BlockRequest } from "./components/BlockDialog";
+import { ContactsPane } from "./components/ContactsPane";
 import { RuleDialog, type RuleRequest } from "./components/RuleDialog";
 import { Icon } from "./components/Icon";
 import { CommandPalette } from "./components/CommandPalette";
@@ -254,6 +255,8 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   const [reloadNonce, setReloadNonce] = useState(0);
   const [snoozeMenu, setSnoozeMenu] = useState<{ ids: MessageSummary[]; rect: DOMRect } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 通讯录：打开时中间和右边两栏换成联系人列表 / 详情
+  const [contactsOpen, setContactsOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [layout, setLayout] = useState<Layout>(loadLayout);
@@ -398,6 +401,45 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   const refreshFoldersRef = useRef(refreshFolders);
   refreshFoldersRef.current = refreshFolders;
 
+  // 发送结果单独订阅、只装一次：放在下面那个依赖列表的 effect 里时，列表一刷新（发信后正好要刷新）就会重新订阅，
+  // Tauri 的 listen 是异步的，「已发出」事件正好落在重新订阅的空当里就丢了——成功提示时有时无、发送中的状态栏不消失
+  const tRef = useRef(t);
+  tRef.current = t;
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+  // 已有结果（发出 / 撤回）的邮件：直接发送时结果可能比 sendMail 返回还早到，那时就不再加「正在发送」状态栏
+  const finishedSends = useRef(new Set<string>());
+  useEffect(
+    () =>
+      api.onOutbox((item) => {
+        if (item.status === "sent" || item.status === "cancelled") finishedSends.current.add(item.id);
+        if (item.status === "cancelled") {
+          // 撤回不是发送失败：直接从发件箱和撤回条移除，不弹提示
+          setOutbox((list) => list.filter((x) => x.id !== item.id));
+          setUndos((us) => us.filter((u) => u.item.id !== item.id));
+          return;
+        }
+        setOutbox((list) => {
+          const rest = list.filter((x) => x.id !== item.id);
+          return item.status === "sent" ? rest : [...rest, item];
+        });
+        if (item.status === "sent") {
+          setUndos((us) => us.filter((u) => u.item.id !== item.id));
+          toastRef.current.push(tRef.current("sendSucceeded"), "success", undefined, 2600);
+          void refreshFoldersRef.current();
+        } else if (item.status === "failed") {
+          setUndos((us) => us.map((u) => (u.item.id === item.id ? { ...u, item } : u)));
+          toastRef.current.push(tRef.current("sendFailed", { e: item.error ?? "" }), "error", {
+            label: tRef.current("retrySend"),
+            run: () => api.retrySend(item.id).catch((e) => toastRef.current.push(String(e), "error")),
+          }, 0);
+        } else {
+          setUndos((us) => us.map((u) => (u.item.id === item.id ? { ...u, item } : u)));
+        }
+      }),
+    [],
+  );
+
   // ---------------- 事件订阅 ----------------
   useEffect(() => {
     // 合并短时间内的多次变更事件；不在 effect 清理时取消，否则重新订阅会吞掉已排队的刷新（已发送邮件不出现）
@@ -416,31 +458,6 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
         void refreshFolders();
       }),
       api.onChanged((_p: ChangedPayload) => scheduleRefresh()),
-      api.onOutbox((item) => {
-        if (item.status === "cancelled") {
-          // 撤回不是发送失败：直接从发件箱和撤回条移除，不弹提示
-          setOutbox((list) => list.filter((x) => x.id !== item.id));
-          setUndos((us) => us.filter((u) => u.item.id !== item.id));
-          return;
-        }
-        setOutbox((list) => {
-          const rest = list.filter((x) => x.id !== item.id);
-          return item.status === "sent" ? rest : [...rest, item];
-        });
-        if (item.status === "sent") {
-          setUndos((us) => us.filter((u) => u.item.id !== item.id));
-          toast.push(t("sendSucceeded"), "success", undefined, 2600);
-          void refreshFolders();
-        } else if (item.status === "failed") {
-          setUndos((us) => us.map((u) => (u.item.id === item.id ? { ...u, item } : u)));
-          toast.push(t("sendFailed", { e: item.error ?? "" }), "error", {
-            label: t("retrySend"),
-            run: () => api.retrySend(item.id).catch((e) => toast.push(String(e), "error")),
-          }, 0);
-        } else {
-          setUndos((us) => us.map((u) => (u.item.id === item.id ? { ...u, item } : u)));
-        }
-      }),
       api.onNewMail((p) => {
         const acc = accounts.find((a) => a.id === p.accountId);
         if (settings.notifications) {
@@ -888,6 +905,18 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
       setCompose(null);
       if (scheduled || settings.undoSendSeconds > 0) {
         setUndos((us) => [...us, { item, scheduled, totalMs: settings.undoSendSeconds * 1000 }]);
+      } else {
+        // 直接发送（没有撤回时间）：底部显示「正在发送…」，发出后换成「邮件已发出」提示，失败时变成可重发的错误条
+        if (!finishedSends.current.has(item.id)) {
+          setUndos((us) =>
+            us.some((u) => u.item.id === item.id) ? us : [...us, { item: { ...item, status: "sending" }, scheduled: false, totalMs: 0 }],
+          );
+        }
+        // 兜底：两分钟还没收到结果（比如事件丢了）就收起，失败的留着
+        window.setTimeout(
+          () => setUndos((us) => us.filter((u) => !(u.item.id === item.id && u.item.status === "sending"))),
+          120_000,
+        );
       }
       if (scheduled) {
         // 定时发送只是一条确认，6 秒后自动收起，避免挡住阅读区按钮；失败状态由定时发送列表显示
@@ -1464,27 +1493,49 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   });
 
   // ---------------- 布局拖拽 ----------------
+  /**
+   * 拖动分栏：
+   * - 拖动中只改 .workspace 上的 CSS 变量（每帧一次），不重渲染整个界面，松手再写回 state；
+   * - 指针捕获 + 拖动期间屏蔽正文 iframe 的鼠标事件，鼠标划过阅读区也不会「卡住」。
+   */
   const startDrag = (edge: "sb" | "ls") => (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     e.preventDefault();
+    const handle = e.currentTarget;
+    const ws = handle.closest<HTMLElement>(".workspace");
+    if (!ws) return;
+    handle.setPointerCapture(e.pointerId);
     const startX = e.clientX;
     const start = layout[edge];
+    const clamp = (v: number) => (edge === "sb" ? Math.min(340, Math.max(180, v)) : Math.min(640, Math.max(280, v)));
+    let value = start;
+    let raf = 0;
+    document.body.classList.add("col-resizing");
+    handle.classList.add("dragging");
     const move = (ev: PointerEvent) => {
-      const dx = ev.clientX - startX;
-      setLayout((l) => {
-        const next = edge === "sb" ? Math.min(340, Math.max(180, start + dx)) : Math.min(640, Math.max(280, start + dx));
-        return { ...l, [edge]: next };
-      });
+      value = clamp(start + ev.clientX - startX);
+      if (!raf)
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          ws.style.setProperty(`--${edge}`, `${value}px`);
+        });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
+      cancelAnimationFrame(raf);
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      document.body.classList.remove("col-resizing");
+      handle.classList.remove("dragging");
       setLayout((l) => {
-        localStorage.setItem(LAYOUT_KEY, JSON.stringify(l));
-        return l;
+        const next = { ...l, [edge]: value };
+        localStorage.setItem(LAYOUT_KEY, JSON.stringify(next));
+        return next;
       });
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
   };
 
   // 第 8 轮 (4)：窗口拖动兜底（点过邮件正文 iframe 后仍能拖动顶部空白，见 windowDrag.ts）
@@ -1690,7 +1741,10 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
           folders={activeFolders}
           mailbox={mailbox}
           counts={{ unread: unreadTotal, snoozed: snoozedCount, scheduled: scheduledCount }}
+          contactsActive={contactsOpen}
+          onContacts={() => setContactsOpen(true)}
           onSelect={(m) => {
+            setContactsOpen(false);
             setMailbox(m);
             setActiveId(undefined);
             setActiveSummary(undefined);
@@ -1705,6 +1759,28 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
           onToggleTheme={toggleTheme}
         />
 
+        {contactsOpen ? (
+          <ContactsPane
+            showSenderIcons={settings.showSenderIcons}
+            onToast={(msg, kind) => toast.push(msg, kind)}
+            onCompose={(to) => {
+              if (!accounts.length) return setAddOpen(true);
+              setCompose({
+                mode: "new",
+                bodyHtml: "",
+                draft: { accountId: defaultAccountId(), to: [{ email: to.email, name: to.name }], cc: [], bcc: [], subject: "", html: "", attachments: [], references: [] },
+              });
+            }}
+            onShowMail={(email) => {
+              // 往来邮件：关掉通讯录，用 with: 搜索（发件人 / 收件人 / 抄送里有他）
+              setContactsOpen(false);
+              setActiveId(undefined);
+              setActiveSummary(undefined);
+              setSearch(`with:${email}`);
+            }}
+          />
+        ) : (
+        <>
         {mailbox.kind === "scheduled" ? (
           <OutboxPane
             items={outbox.filter((x) => x.status !== "sent")}
@@ -1807,9 +1883,11 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
           onRetry={() => setReloadNonce((n) => n + 1)}
           lang={lang}
         />
+        </>
+        )}
 
-        {!layout.sbHidden && <Resizer onPointerDown={startDrag("sb")} style={{ left: `calc(var(--sb) - 3px)` }} label="sidebar" />}
-        <Resizer onPointerDown={startDrag("ls")} style={{ left: `calc(var(--sb) + var(--ls) - 3px)` }} label="list" />
+        {!layout.sbHidden && <Resizer onPointerDown={startDrag("sb")} style={{ left: `calc(var(--sb) - 5px)` }} label="sidebar" />}
+        <Resizer onPointerDown={startDrag("ls")} style={{ left: `calc(var(--sb) + var(--ls) - 5px)` }} label="list" />
 
         {!hasAccounts && (
           <div className="welcome">

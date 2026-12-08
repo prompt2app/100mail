@@ -4,6 +4,7 @@ import { useExclusivePopup } from "../popups";
 import type { Account, Folder, FolderRole, MailboxRef } from "../types";
 import { useT } from "../context";
 import { Icon, type IconName } from "./Icon";
+import { NewFolderDialog } from "./NewFolderDialog";
 import { tipAttrs } from "./Tooltip";
 
 export function mailboxKey(m: MailboxRef): string {
@@ -50,6 +51,9 @@ interface Props {
   onSync: () => void;
   /** 右键「立即收取」：指定账号，不传 = 全部账号 */
   onSyncAccount: (accountId?: string) => void;
+  /** 通讯录是否打开（打开时其它项不高亮） */
+  contactsActive?: boolean;
+  onContacts?: () => void;
   onHide: () => void;
   /** 收起状态：整块隐藏（display none），由 App 记住 */
   hidden: boolean;
@@ -62,12 +66,16 @@ type CatKey = "inbox" | "pinned" | "drafts" | "sent" | "archive";
 
 export function Sidebar(props: Props) {
   const { t } = useT();
-  const { accounts, folders, mailbox, counts, onSelect } = props;
+  const { accounts, folders, counts, onSelect } = props;
+  // 通讯录打开时，邮箱类的项都不高亮（kind 不会和任何真实邮箱相同）
+  const mailbox: MailboxRef = props.contactsActive ? ({ kind: "contacts" } as unknown as MailboxRef) : props.mailbox;
   const [state, setState] = useState<SidebarState>(loadState);
   // 只有一个账号时，类别下不展开账号子项，也不显示折叠箭头
   const multi = accounts.length > 1;
   // 右键菜单：账号行 = 收取该账号；其它位置 = 收取全部账号
   const [ctx, setCtx] = useState<{ x: number; y: number; accountId?: string } | null>(null);
+  // 新建文件夹弹窗：undefined = 关闭；"" = 打开、未指定账号（多账号时在弹窗里选）
+  const [newFolderFor, setNewFolderFor] = useState<string | undefined>(undefined);
   const openCtx = (e: ReactMouseEvent, accountId?: string) => {
     e.preventDefault();
     e.stopPropagation();
@@ -225,7 +233,21 @@ export function Sidebar(props: Props) {
           label={ctx.accountId ? t("fetchNowAccount") : t("fetchNowAll")}
           onFetch={() => props.onSyncAccount(ctx.accountId)}
           onSettings={props.onSettings}
+          onNewFolder={accounts.length ? () => setNewFolderFor(ctx.accountId ?? (multi ? "" : accounts[0].id)) : undefined}
           onClose={() => setCtx(null)}
+        />
+      )}
+      {newFolderFor !== undefined && (
+        <NewFolderDialog
+          accounts={accounts}
+          accountId={newFolderFor || undefined}
+          onDone={(f) => {
+            // 新文件夹出现在「更多」里：展开「更多」和对应账号分组，并打开它
+            if (!more) toggle("more");
+            if (multi && isCollapsed(`more:${f.accountId}`)) toggle(`more:${f.accountId}`);
+            onSelect({ kind: "folder", folderId: f.id });
+          }}
+          onClose={() => setNewFolderFor(undefined)}
         />
       )}
       <div className="sidebar-top drag-host">
@@ -285,6 +307,7 @@ export function Sidebar(props: Props) {
             )}
             <NavRow sub active={sameMailbox(mailbox, { kind: "role", role: "trash" })} icon="trash" label={t("trash")} onClick={() => onSelect({ kind: "role", role: "trash" })} />
             <NavRow sub active={sameMailbox(mailbox, { kind: "role", role: "junk" })} icon="junk" label={t("junk")} onClick={() => onSelect({ kind: "role", role: "junk" })} />
+            {props.onContacts && <NavRow sub active={!!props.contactsActive} icon="user" label={t("contacts")} onClick={props.onContacts} />}
             {/* 第 43 节第 4 条：多账号时自定义文件夹按账号分组（可折叠小标题 = 账号圆点 + 邮箱）；单账号不显示标题，平铺 */}
             {multi
               ? accounts.map((acc) => {
@@ -297,6 +320,7 @@ export function Sidebar(props: Props) {
                       <button
                         className="nav-row sub child acc-group-head"
                         onClick={() => toggle(groupKey)}
+                        onContextMenu={(e) => openCtx(e, acc.id)}
                         aria-expanded={!closed}
                         {...tipAttrs(acc.email)}
                       >
@@ -340,6 +364,9 @@ export function Sidebar(props: Props) {
                     />
                   );
                 })}
+            {accounts.length > 0 && (
+              <NavRow sub active={false} icon="folderPlus" label={t("newFolder")} onClick={() => setNewFolderFor(multi ? "" : accounts[0].id)} />
+            )}
           </>
         )}
       </div>
@@ -399,7 +426,7 @@ function NavRow(props: {
   );
 }
 
-function SideMenu(props: { x: number; y: number; label: string; onFetch: () => void; onSettings: () => void; onClose: () => void }) {
+function SideMenu(props: { x: number; y: number; label: string; onFetch: () => void; onSettings: () => void; onNewFolder?: () => void; onClose: () => void }) {
   const { t } = useT();
   const { onClose } = props;
   useExclusivePopup(true, onClose);
@@ -424,6 +451,11 @@ function SideMenu(props: { x: number; y: number; label: string; onFetch: () => v
       <button role="menuitem" className="r2-ctx-item" onClick={() => run(props.onFetch)}>
         <Icon name="sync" size={14} /> {props.label}
       </button>
+      {props.onNewFolder && (
+        <button role="menuitem" className="r2-ctx-item" onClick={() => run(props.onNewFolder!)}>
+          <Icon name="folderPlus" size={14} /> {t("newFolder")}…
+        </button>
+      )}
       <div className="r2-ctx-sep" />
       <button role="menuitem" className="r2-ctx-item" onClick={() => run(props.onSettings)}>
         <Icon name="settings" size={14} /> {t("accountSettingsMenu")}

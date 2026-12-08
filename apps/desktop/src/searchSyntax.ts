@@ -3,7 +3,7 @@ import type { IconName } from "./components/Icon";
 import type { TranslationKey } from "./i18n";
 
 export type SearchFilter =
-  | { k: "from" | "to" | "cc" | "subject"; v: string }
+  | { k: "from" | "to" | "cc" | "with" | "subject"; v: string }
   | { k: "attachments" }
   | { k: "in"; v: string }
   | { k: "unread" | "read" | "flagged" }
@@ -15,7 +15,7 @@ export interface ParsedSearch {
   filters: SearchFilter[];
 }
 
-const KEYS = new Set(["from", "to", "cc", "subject", "has", "in", "is", "since", "before"]);
+const KEYS = new Set(["from", "to", "cc", "with", "subject", "has", "in", "is", "since", "before"]);
 const DAY = 86_400_000;
 /** 日期按东八区零点解释（与后端一致） */
 const LOCAL_OFFSET = 8 * 3_600_000;
@@ -92,8 +92,9 @@ function filterFor(key: string, value: string): SearchFilter | null {
     case "from":
     case "to":
     case "cc":
+    case "with":
     case "subject":
-      return { k: key as "from" | "to" | "cc" | "subject", v };
+      return { k: key as "from" | "to" | "cc" | "with" | "subject", v };
     case "has":
       return /^attachments?$/i.test(v) ? { k: "attachments" } : null;
     case "in":
@@ -169,7 +170,7 @@ export const SEARCH_TIPS: SearchTip[] = [
   { id: "lastweek", syntax: "last week", desc: "tipLastWeek", insert: "last week", icon: "clock", tone: "teal" },
 ];
 
-const BARE_SYNTAX = /^(from|to|cc|subject|has|in|is|since|before):$/i;
+const BARE_SYNTAX = /^(from|to|cc|with|subject|has|in|is|since|before):$/i;
 
 /** 去掉没有取值的裸语法（如 from:、in:、单独的 "），用于最近搜索：这些不是有效的搜索 */
 export function stripBareSyntax(input: string): string {

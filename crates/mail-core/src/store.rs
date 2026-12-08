@@ -1,6 +1,7 @@
 //! SQLite 本地存储（rusqlite bundled + FTS5 trigram，适配中文子串搜索）。
 //! 每条邮件的索引字段 + 完整 JSON 一起存；带 schema 迁移版本号（PRAGMA user_version）。
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -449,6 +450,14 @@ impl Store {
     }
 
     /// 某文件夹内所有本地 (uid, message_id)。
+    /// 还没同步到服务器的本地操作涉及的 UID（移动、删除等）。补拉旧邮件时跳过它们，免得刚移走的又被拉回来。
+    pub fn pending_remote_uids(&self, account_id: &str) -> Result<HashSet<u32>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT uid FROM pending_remote WHERE account_id = ?1")?;
+        let rows = st.query_map(params![account_id], |r| Ok(r.get::<_, i64>(0)? as u32))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn folder_uids(&self, folder_id: &str) -> Result<Vec<(u32, String)>> {
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare("SELECT uid, id FROM messages WHERE folder_id = ?1 AND deleted = 0 ORDER BY uid")?;
@@ -773,6 +782,27 @@ impl Store {
              ON CONFLICT(email) DO UPDATE SET count = count + 1, name = COALESCE(NULLIF(excluded.name, ''), name)",
             params![email, name],
         )?;
+        Ok(())
+    }
+
+    /// 通讯录：按往来次数排序；query 非空时按邮箱或名字的子串过滤。
+    pub fn list_contacts(&self, query: &str, limit: i64) -> Result<Vec<Contact>> {
+        let c = self.conn.lock().unwrap();
+        let pat = format!("%{}%", like_escape(&query.trim().to_lowercase()));
+        let mut st = c.prepare(
+            "SELECT email, name, count FROM contacts WHERE email LIKE ?1 ESCAPE '\\' OR lower(COALESCE(name, '')) LIKE ?1 ESCAPE '\\'
+             ORDER BY count DESC, email LIMIT ?2",
+        )?;
+        let rows = st.query_map(params![pat, limit], |r| {
+            Ok(Contact { email: r.get(0)?, name: r.get::<_, Option<String>>(1)?.filter(|s| !s.is_empty()), count: r.get(2)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// 从通讯录删除（之后再有往来会重新记下）。
+    pub fn delete_contact(&self, email: &str) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute("DELETE FROM contacts WHERE email = ?1", params![email.to_lowercase()])?;
         Ok(())
     }
 
@@ -1454,6 +1484,17 @@ fn push_search_filter(f: &search::Filter, conds: &mut Vec<String>, ps: &mut Vec<
             conds.push(format!(
                 "EXISTS (SELECT 1 FROM json_each(sum_json, '$.{key}') j WHERE json_extract(j.value, '$.email') LIKE ? ESCAPE '\\' OR json_extract(j.value, '$.name') LIKE ? ESCAPE '\\')"
             ));
+            ps.push(like(v));
+            ps.push(like(v));
+        }
+        Filter::With(v) => {
+            conds.push(
+                "(json_extract(sum_json, '$.from.email') LIKE ? ESCAPE '\\' \
+                 OR EXISTS (SELECT 1 FROM json_each(sum_json, '$.to') j WHERE json_extract(j.value, '$.email') LIKE ? ESCAPE '\\') \
+                 OR EXISTS (SELECT 1 FROM json_each(sum_json, '$.cc') j WHERE json_extract(j.value, '$.email') LIKE ? ESCAPE '\\'))"
+                    .into(),
+            );
+            ps.push(like(v));
             ps.push(like(v));
             ps.push(like(v));
         }

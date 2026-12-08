@@ -373,7 +373,7 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
           )}
           {!showSearch && (
             <button className="r2-ibtn r15-ibtn r40-search" onClick={() => setSearchOpen(true)} {...tipAttrs(t("search"), "/")}>
-              <Icon name="search" size={18} />
+              <Icon name="search" size={20} />
             </button>
           )}
           {!showSearch && (

@@ -55,6 +55,13 @@ export interface Address {
   email: string;
 }
 
+/** 通讯录里的人：收发邮件时自动记下，count = 往来次数 */
+export interface Contact {
+  email: string;
+  name?: string;
+  count: number;
+}
+
 export interface MessageSummary {
   id: Id;
   accountId: Id;

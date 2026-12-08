@@ -31,6 +31,8 @@ const TOKEN_REFRESH_MARGIN_MS: i64 = 60_000;
 
 /// 初次同步只拉最近这么多个 UID 附近的邮件。
 const INITIAL_WINDOW: u32 = 300;
+/// UIDNEXT 和游标相差超过这么多个 UID 时，认为 UID 稀疏，先 UID SEARCH 再按列表拉（见 sync_folder）。
+const SPARSE_UID_SPAN: u32 = 200;
 /// 每轮刷新标记的最近邮件数。
 const FLAG_REFRESH_WINDOW: usize = 500;
 /// 定时收取间隔：没有 IDLE 或 IDLE 出错时每 60 秒同步一次。
@@ -982,7 +984,7 @@ impl Engine {
             last_uid = 0;
             first_sync = true;
         }
-        let from = if last_uid == 0 { info.uidnext.saturating_sub(INITIAL_WINDOW).max(1) } else { last_uid + 1 };
+        let mut from = if last_uid == 0 { info.uidnext.saturating_sub(INITIAL_WINDOW).max(1) } else { last_uid + 1 };
         // 收件箱：按序号核对最后 30 封。QQ 偶尔 UID FETCH n:* 看不到刚到的新邮件（EXISTS 已经加 1），
         // 序号能拿到它的 UID，后面按 UID 单独拉。只取比游标大的，避免把本地刚移走、服务器还没移完的邮件拉回来。
         let mut extra_uids: Option<Vec<u32>> = None;
@@ -1010,13 +1012,87 @@ impl Engine {
         // 拦截或规则失败的最小 UID：游标不能越过它，否则这封邮件下次同步不会再被处理
         let mut min_held_uid: Option<u32> = None;
         let mut new_unseen: Vec<StoredMessage> = Vec::new();
+        // 163 等服务器 UID 稀疏（相邻两封可能差几万）：
+        // ① 初次同步按「UIDNEXT 往前 300 个 UID」取，范围里可能一封都没有（已发送是空的）→ 改按序号取最后 300 封；
+        // ② 按 25 个 UID 一批拉，会发出成千上万次空 FETCH，已发送等文件夹很久都同步不全 →
+        //    跨度大时先 UID SEARCH 列出真实存在的 UID，按 UID 列表分批拉；QQ 这类 UID 连续的服务器照旧按范围拉。
+        // ③ 老版本按 ① 同步过、本地远少于 300 封的文件夹，补拉一次最后 300 封里缺的（每个文件夹只做一次）。
+        let mut listed: Option<Vec<u32>> = None;
+        let mut backfill: Vec<u32> = Vec::new();
+        // 补拉检查做完、邮件也拉完后才记「已补拉」，中途出错下次再来
+        let mut backfill_mark: Option<String> = None;
+        if info.exists > 0 {
+            // 这几步出错（服务器不支持等）都退回原来的按 UID 范围拉，不让整个文件夹同步失败
+            if last_uid == 0 {
+                match conn.recent_uids_by_seq(info.exists, INITIAL_WINDOW).await {
+                    Ok(uids) => {
+                        if let Some(&m) = uids.iter().min() {
+                            from = m;
+                        }
+                        if info.uidnext.saturating_sub(from) > SPARSE_UID_SPAN {
+                            listed = Some(uids);
+                        }
+                    }
+                    Err(e) => tracing::warn!("[{}] 按序号取最近邮件失败，按 UID 范围拉：{e}", rf.name),
+                }
+            } else if info.uidnext.saturating_sub(from) > SPARSE_UID_SPAN {
+                match conn.search_uids_from(from).await {
+                    Ok(uids) => listed = Some(uids),
+                    Err(e) => tracing::warn!("[{}] UID SEARCH 失败，按 UID 范围拉：{e}", rf.name),
+                }
+            }
+            let bf_key = format!("backfill_v1:{fid}");
+            if last_uid > 0 && self.store.get_kv(&bf_key)?.is_none() {
+                let local: HashSet<u32> = self.store.folder_uids(&fid)?.into_iter().map(|(u, _)| u).collect();
+                let mut done = true;
+                if (local.len() as u32) < info.exists.min(INITIAL_WINDOW) {
+                    let pending = self.store.pending_remote_uids(account_id)?;
+                    match conn.recent_uids_by_seq(info.exists, INITIAL_WINDOW).await {
+                        Ok(recent) => {
+                            for u in recent {
+                                if u < from && !local.contains(&u) && !pending.contains(&u) && self.store.get_message_by_uid(&fid, u)?.is_none() {
+                                    backfill.push(u);
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            // 下次同步再试
+                            tracing::warn!("[{}] 补拉较早邮件：按序号取 UID 失败，下次再试：{e}", rf.name);
+                            done = false;
+                        }
+                    }
+                    backfill.sort_unstable();
+                    if !backfill.is_empty() {
+                        tracing::info!("[{}] 补拉 {} 封较早的邮件（本地 {} 封，服务器 {} 封）", rf.name, backfill.len(), local.len(), info.exists);
+                    }
+                }
+                if done {
+                    backfill_mark = Some(bf_key);
+                }
+            }
+            if let Some(l) = &listed {
+                tracing::info!("[{}] UID 跨度大（{}–{}），按 UID 列表拉 {} 封", rf.name, from, info.uidnext, l.len());
+            }
+        }
         if info.exists > 0 {
           // 分批拉取、每批落盘：腾讯企业邮箱这类慢服务器每封头要 0.5–1 秒，
           // 一次拉完会超时且前面拉到的全部作废；分批后用户能边收边看，中断了下次从游标续上。
-          let mut start = from;
+          // 先拉补拉的旧邮件和列出的 UID（每批 FETCH_BATCH 封），最后再用 `n:*` 拉一次，兜住刚到的新邮件。
+          let by_list = listed.is_some();
+          let mut queue: std::collections::VecDeque<u32> = backfill.into_iter().chain(listed.unwrap_or_default()).collect();
+          let mut start = if by_list { queue.back().map(|u| u + 1).unwrap_or(from).max(from) } else { from };
           loop {
-            let (set, last_batch) = crate::imap::header_batch(start, info.uidnext);
-            let mut headers = conn.fetch_headers_set(&set, from).await?;
+            let (set, last_batch, min_uid) = if !queue.is_empty() {
+                let n = queue.len().min(crate::imap::FETCH_BATCH as usize);
+                let chunk: Vec<String> = queue.drain(..n).map(|u| u.to_string()).collect();
+                (chunk.join(","), false, 0)
+            } else if by_list {
+                (format!("{start}:*"), true, start)
+            } else {
+                let (set, last) = crate::imap::header_batch(start, info.uidnext);
+                (set, last, from)
+            };
+            let mut headers = conn.fetch_headers_set(&set, min_uid).await?;
             if last_batch {
                 // 范围拉取漏掉的新邮件（见上面按序号核对），按 UID 单独拉，和范围结果合并处理
                 if let Some(extra) = extra_uids.take() {
@@ -1083,7 +1159,14 @@ impl Engine {
                                 stored.summary.snooze_until = *snooze;
                             }
                         }
-                        self.store.bump_contact(&stored.summary.from.email, stored.summary.from.name.as_deref())?;
+                        // 通讯录：已发送里记收件人（发件人是自己），其他文件夹记发件人
+                        if rf.role == FolderRole::Sent {
+                            for a in stored.summary.to.iter().chain(stored.summary.cc.iter()) {
+                                self.store.bump_contact(&a.email, a.name.as_deref())?;
+                            }
+                        } else {
+                            self.store.bump_contact(&stored.summary.from.email, stored.summary.from.name.as_deref())?;
+                        }
                         // 只提醒最近 6 小时内的：慢服务器首次同步中断后续传的旧邮件不该弹通知
                         if !h.flags.seen && rf.role == FolderRole::Inbox && !first_sync && h.internal_date > now_ms() - 6 * 3_600_000 {
                             new_unseen.push(stored.clone());
@@ -1100,8 +1183,13 @@ impl Engine {
             if last_batch {
                 break;
             }
-            start = start.saturating_add(crate::imap::FETCH_BATCH);
+            if !by_list && min_uid != 0 {
+                start = start.saturating_add(crate::imap::FETCH_BATCH);
+            }
           }
+        }
+        if let Some(k) = backfill_mark {
+            self.store.set_kv(&k, "1")?;
         }
         // 已发送：服务器自动保存的副本可能改写了 Message-ID（QQ 会改写），
         // 所以占位不按 Message-ID 对账，而是看文件夹里有没有主题相同、日期相近的真实邮件。
@@ -1814,6 +1902,17 @@ impl Engine {
     pub async fn load_remote_images(&self, id: &str) -> Result<String> {
         let m = self.ensure_body(id).await?;
         Ok(self.to_detail(m, true).html.unwrap_or_default())
+    }
+
+    /// 通讯录列表（最多 2000 个，按往来次数排序）。
+    pub fn list_contacts(&self, query: &str) -> Result<Vec<Contact>> {
+        // 自己的账号不算联系人
+        let mine: HashSet<String> = self.store.list_accounts()?.into_iter().map(|a| a.email.to_lowercase()).collect();
+        Ok(self.store.list_contacts(query, 2000)?.into_iter().filter(|c| !mine.contains(&c.email)).collect())
+    }
+
+    pub fn delete_contact(&self, email: &str) -> Result<()> {
+        self.store.delete_contact(email)
     }
 
     pub fn search_contacts(&self, prefix: &str) -> Result<Vec<Address>> {
@@ -2919,6 +3018,42 @@ impl Engine {
             Some(id) => Ok(vec![self.store.get_account(id)?.ok_or_else(|| Error::msg("找不到这个账号，可能已被删除"))?]),
             None => Ok(self.store.list_accounts()?.into_iter().filter(|a| a.enabled).collect()),
         }
+    }
+
+    /// 用户新建文件夹（侧栏账号右键 / 「+」）：在服务器上创建（中文名按 IMAP 修改版 UTF-7 编码）并订阅，
+    /// 同时先写进本地，侧栏马上能看到；里面的邮件由下一轮同步拉取。返回新文件夹。
+    pub async fn create_folder(&self, account_id: &str, name: &str) -> Result<Folder> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::msg("请输入文件夹名称"));
+        }
+        if name.chars().any(|c| matches!(c, '/' | '\\' | '*' | '%' | '"') || c.is_control()) {
+            return Err(Error::msg("文件夹名称不能包含 / \\ * % \" 等字符"));
+        }
+        let acc = self.store.get_account(account_id)?.ok_or_else(|| Error::msg("找不到这个账号，可能已被删除"))?;
+        let path = crate::imap::encode_mailbox_name(name);
+        let exists = self
+            .store
+            .list_folders(Some(account_id))?
+            .iter()
+            .any(|f| f.path == path || f.name.trim().eq_ignore_ascii_case(name));
+        if exists {
+            return Err(Error::msg(format!("已经有叫「{name}」的文件夹了")));
+        }
+        self.ensure_remote_folder(&acc, &path).await?;
+        let folder = Folder {
+            id: folder_id_of(account_id, &path),
+            account_id: account_id.into(),
+            name: name.into(),
+            path: path.clone(),
+            role: FolderRole::Other,
+            unread: 0,
+            total: 0,
+        };
+        self.store.put_folder(&FolderRow { folder: folder.clone(), uidvalidity: None, last_uid: 0 })?;
+        tracing::info!("[{}] 新建文件夹 {name}（{path}）", acc.email);
+        self.sink.emit(Event::Changed(ChangedEvent { account_id: account_id.into(), folder_ids: vec![folder.id.clone()] }));
+        Ok(folder)
     }
 
     /// 确保服务器上有这个文件夹：本地已有则直接返回，否则问服务器，没有就创建并订阅。

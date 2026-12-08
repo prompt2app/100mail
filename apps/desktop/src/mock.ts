@@ -1,6 +1,6 @@
 // 浏览器里（无 Tauri）使用的内存假后端。命令语义与 DESIGN.md 一致，
 // 改动都真的生效：标记、归档、发送进 outbox 后倒计时变 sent、撤回、稍后提醒、搜索、联系人补全，并模拟事件推送。
-import type { CliAccess, CliStatus } from "./types";
+import type { CliAccess, CliStatus, Contact } from "./types";
 import type {
   MailRule,
   RuleAction,
@@ -734,6 +734,9 @@ function matchSearch(m: Msg, input: string): boolean {
       case "cc":
         if (!m.cc.some((a) => addrText(a).includes(lower(f.v)))) return false;
         break;
+      case "with":
+        if (![m.from, ...m.to, ...m.cc].some((a) => lower(a.email).includes(lower(f.v)))) return false;
+        break;
       case "subject":
         if (!lower(m.subject).includes(lower(f.v))) return false;
         break;
@@ -1255,7 +1258,8 @@ function resolveProvider(email: string): ProviderPreset | null {
   return PRESETS.find((p) => p.domains.includes(domain)) ?? null;
 }
 
-function contactsFor(prefix: string): Address[] {
+const deletedContacts = new Set<string>();
+function contactsFor(prefix: string, limit = 8): Contact[] {
   const counts = new Map<string, { name?: string; email: string; n: number }>();
   for (const m of messages) {
     const all = [m.from, ...m.to, ...m.cc];
@@ -1272,8 +1276,8 @@ function contactsFor(prefix: string): Address[] {
   return [...counts.values()]
     .filter((c) => !p || c.email.toLowerCase().includes(p) || (c.name ?? "").toLowerCase().includes(p))
     .sort((a, b) => b.n - a.n)
-    .slice(0, 8)
-    .map((c) => ({ name: c.name, email: c.email }));
+    .slice(0, limit)
+    .map((c) => ({ name: c.name, email: c.email, count: c.n }));
 }
 
 function buildThreadDetails(threadId: Id): MessageDetail[] {
@@ -1353,6 +1357,16 @@ export async function mockInvoke(cmd: string, args: Args = {}): Promise<unknown>
       refreshCounts();
       const accId = args.accountId as string | undefined;
       return folders.filter((f) => !accId || f.accountId === accId).map((f) => ({ ...f }));
+    }
+    case "create_folder": {
+      const accId = args.accountId as string;
+      const name = String(args.name ?? "").trim();
+      if (!name) throw new Error("请输入文件夹名称");
+      if (folders.some((f) => f.accountId === accId && f.name === name)) throw new Error(`已经有叫「${name}」的文件夹了`);
+      const f: Folder = { id: `${accId}:${name}`, accountId: accId, name, path: name, role: "other", unread: 0, total: 0 };
+      folders.push(f);
+      emit("mail://changed", { accountId: accId, folderIds: [f.id] });
+      return { ...f };
     }
     case "sync_now": {
       const accId = args.accountId as string | undefined;
@@ -1576,6 +1590,11 @@ export async function mockInvoke(cmd: string, args: Args = {}): Promise<unknown>
       processOutbox();
       return undefined;
     }
+    case "list_contacts":
+      return contactsFor(String(args.query ?? ""), 2000).filter((c) => !deletedContacts.has(c.email));
+    case "delete_contact":
+      deletedContacts.add(String(args.email).toLowerCase());
+      return null;
     case "search_contacts":
       return contactsFor(String(args.prefix ?? ""));
 

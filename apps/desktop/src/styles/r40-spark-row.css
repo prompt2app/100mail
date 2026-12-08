@@ -146,3 +146,231 @@
 :root .list-pane .list-head.r2-head.r15-head .r15-switch.on .r15-switch-knob {
   transform: translateX(calc(15px * var(--ui-scale)));
 }
+
+/* ---------- 「正在发送…」状态条：和「邮件已发出」提示同一套毛玻璃小胶囊；细小转圈；底边一条来回滑动的细线 ---------- */
+.undo-bar.sending {
+  min-width: 0;
+  height: 28px;
+  padding: 0 13px 0 10px;
+  gap: 7px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--pane) 92%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.06);
+  color: var(--text-2, #3c3f45);
+}
+:root[data-theme="dark"] .undo-bar.sending {
+  background: rgba(48, 50, 55, 0.9);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  color: #e4e6ea;
+}
+.undo-bar.sending .undo-text {
+  font-size: var(--fs-cap);
+  font-weight: 500;
+  letter-spacing: 0.1px;
+}
+.send-spinner {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: #8a8f98;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  /* 菊花按格转：逆时针排的深浅线，每格转 45°，看起来像系统转圈 */
+  animation: spin 0.9s steps(8) infinite;
+}
+.undo-bar .send-spinner {
+  color: #8a8f98;
+}
+:root[data-theme="dark"] .undo-bar .send-spinner {
+  color: #c3c7ce;
+}
+.undo-progress.indeterminate {
+  left: 12px;
+  right: 12px;
+  width: auto;
+  height: 1.5px;
+  background: transparent;
+}
+.undo-progress.indeterminate > span {
+  width: 35%;
+  border-radius: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: 0.7;
+  animation: send-slide 1.6s ease-in-out infinite;
+}
+@keyframes send-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(270%); }
+}
+
+/* 系统开了「减弱动态效果」时，global.css 把所有动画时长压到 0.01ms：一次性动画等于直接到终点，
+   但无限循环的转圈会变成每 0.01ms 一圈、飞速乱转。加载转圈是必要的状态提示，照常慢慢转；
+   纯装饰的滑动细线和骨架闪光直接关掉。 */
+@media (prefers-reduced-motion: reduce) {
+  .send-spinner,
+  .spin-dot,
+  .spin,
+  .sync-spin,
+  .aw-spin {
+    animation-duration: 2s !important;
+  }
+  .undo-progress.indeterminate > span,
+  .skel-line {
+    animation: none !important;
+  }
+  .undo-progress.indeterminate {
+    display: none;
+  }
+}
+
+/* 阅读区左侧胶囊（关闭阅读 ｜ 归档）：悬停用圆形浅灰底，和右侧图标一致；
+   原来沿用通用 .tb-btn 的白底 + 阴影 + 6px 圆角，在白色胶囊里像一块凸出来的方块 */
+.r2-tb .tb-capsule .tb-btn {
+  border-radius: 999px;
+  box-shadow: none;
+}
+.r2-tb .tb-capsule .tb-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+  box-shadow: none;
+}
+
+/* ---------- 新建文件夹弹窗 ---------- */
+.nf-dialog {
+  width: 360px;
+  max-width: calc(100vw - 40px);
+  padding: 18px 20px 16px;
+  border-radius: 12px;
+  background: var(--pane);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.nf-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+.nf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+}
+.nf-field input,
+.nf-field select {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg, var(--pane));
+  color: var(--text);
+  font-size: var(--fs-sm);
+  outline: none;
+}
+.nf-field input:focus,
+.nf-field select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.nf-error {
+  margin: 0;
+  font-size: var(--fs-cap);
+  color: var(--danger);
+}
+.nf-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+/* ---------- 通讯录 ---------- */
+.ct-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 12px 8px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--hover);
+  color: var(--text-3, var(--text-2));
+}
+.ct-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+.ct-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: calc(100% - 12px);
+  margin: 0 6px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: default;
+}
+.ct-row:hover { background: var(--hover); }
+.ct-row.active { background: var(--selected, var(--hover)); }
+.ct-avatar { width: 30px; height: 30px; flex: none; font-size: 12px; }
+.ct-avatar.big { width: 64px; height: 64px; font-size: 24px; }
+.ct-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ct-name, .ct-email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-name { font-size: var(--fs-sm); font-weight: 500; }
+.ct-email { font-size: var(--fs-cap); color: var(--text-2); }
+.ct-count { flex: none; font-size: var(--fs-cap); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.ct-detail .ct-card {
+  margin: auto;
+  padding-bottom: 60px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+.ct-card-name { margin-top: 8px; font-size: var(--fs-lg, 18px); font-weight: 600; color: var(--text); }
+.ct-card-email { font-size: var(--fs-sm); color: var(--text-2); user-select: text; }
+.ct-card-count { font-size: var(--fs-cap); color: var(--text-2); }
+.ct-actions { display: flex; gap: 8px; margin-top: 14px; }
+.ct-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
+.ct-actions.secondary { margin-top: 4px; }
+.ct-del { color: var(--danger); }
+.ct-note { margin: 4px 0 0; font-size: var(--fs-cap); color: var(--text-3, var(--text-2)); }
+.ct-avatar { border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-weight: 600; }
+.ct-avatar.sender-icon { background: #fff; overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
+.ct-avatar.sender-icon img { display: block; width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; }
+
+/* ---------- 分栏拖动：热区加宽到 10px，拖动时整窗保持调整光标、屏蔽正文 iframe ---------- */
+.workspace .resizer { width: 10px; touch-action: none; }
+.workspace .resizer:hover::after,
+.workspace .resizer.dragging::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0.5;
+}
+body.col-resizing,
+body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
+body.col-resizing iframe { pointer-events: none !important; }

@@ -110,6 +110,12 @@ export function Reader({ summary, thread, loading, error, accounts, folders, rem
         return actions.reply(false);
       case "spam":
         return actions.spam();
+      case "snooze": {
+        // 「稍后提醒」放在「⋯」菜单里：时间选单贴着「⋯」按钮弹出
+        const r = document.querySelector(".reader-toolbar .rm-trigger")?.getBoundingClientRect();
+        if (r) actions.snooze(r);
+        return;
+      }
       case "create-rule":
         // 第 38 节：打开「创建收件规则」弹窗（App 监听此事件，按这封邮件预填）
         window.dispatchEvent(new CustomEvent<MessageSummary>("mail:create-rule", { detail: summary }));
@@ -230,11 +236,10 @@ export function Reader({ summary, thread, loading, error, accounts, folders, rem
             />
           ) : null}
           {folderOfSummary?.role !== "junk" && <SpamBtn label={t("toolSpam")} question={t("spamConfirmQ")} okLabel={t("spamConfirmOk")} cancelLabel={t("cancel")} onConfirm={actions.spam} />}
-          <TbBtn icon="clock" label={t("toolSnooze")} kbd="H" onClick={(e) => actions.snooze(e.currentTarget.getBoundingClientRect())} />
           <ReaderMoreMenu
             summary={summary}
             folders={folders}
-            inSent={folderOfSummary?.role === "sent"}
+            inSent={folderOfSummary?.role === "sent" || (!!latest && accounts.some((a) => a.email.toLowerCase() === latest.from.email.toLowerCase()))}
             hasMessageId={!!latest?.messageIdHeader}
             senderEmail={(latest?.from ?? summary.from).email}
             senderDomain={((latest?.from ?? summary.from).email.split("@")[1] ?? "").toLowerCase()}
@@ -307,6 +312,7 @@ export function Reader({ summary, thread, loading, error, accounts, folders, rem
               lang={lang}
               dark={dark}
               accountEmail={accounts.find((a) => a.id === m.accountId)?.email}
+              mine={accounts.some((a) => a.email.toLowerCase() === m.from.email.toLowerCase())}
               onToggle={() => toggle(m.id)}
               remoteHtml={remoteHtml[m.id]}
               actions={actions}
@@ -404,6 +410,8 @@ interface CardProps {
   dark?: boolean;
   lang: import("../i18n").Lang;
   accountEmail?: string;
+  /** 自己发出的邮件（发件人是自己的某个账号）：底部多一个「再次编辑」 */
+  mine?: boolean;
   onToggle: () => void;
   remoteHtml?: string;
   actions: ReaderActions;
@@ -415,7 +423,7 @@ function recipientLine(list: Address[], accountEmail: string | undefined, meLabe
   return list.map((a) => (me && a.email.toLowerCase() === me ? meLabel : addressLabel(a))).join(", ");
 }
 
-function MessageCard({ m, open, isLatest, lang, accountEmail, onToggle, remoteHtml, actions, dark }: CardProps) {
+function MessageCard({ m, open, isLatest, lang, accountEmail, mine, onToggle, remoteHtml, actions, dark }: CardProps) {
   const { t } = useT();
   const [details, setDetails] = useState(false);
   const from = addressLabel(m.from);
@@ -503,6 +511,13 @@ function MessageCard({ m, open, isLatest, lang, accountEmail, onToggle, remoteHt
             <Icon name="forward" size={14} />
             {t("toolForward")}
           </button>
+          {mine && (
+            // 再次编辑：带上原收件人、主题、正文和附件打开写信窗口，改完重新发出
+            <button className="qr-pill" onClick={() => actions.resend()} {...tipAttrs(t("rmResendHint"))}>
+              <Icon name="compose" size={14} />
+              {t("rmResend")}
+            </button>
+          )}
         </div>
       )}
 

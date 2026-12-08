@@ -514,6 +514,15 @@ impl Default for Settings {
     }
 }
 
+/// 通讯录里的一个人：收发邮件时自动记下，count 是往来次数（排序用）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Contact {
+    pub email: String,
+    pub name: Option<String>,
+    pub count: i64,
+}
+
 /// 添加账号时的输入（不含密码，密码单独传入并只存钥匙串）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

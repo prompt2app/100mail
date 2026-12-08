@@ -39,8 +39,11 @@ export function UndoBar(props: {
   } else if (item.status === "sending") {
     body = (
       <>
-        <span className="spin-dot" />
+        <ActivitySpinner />
         <span className="undo-text">{t("sendingNow")}</span>
+        <span className="undo-progress indeterminate" aria-hidden="true">
+          <span />
+        </span>
       </>
     );
   } else if (props.scheduled) {
@@ -71,15 +74,18 @@ export function UndoBar(props: {
 
   return (
     <div
-      className={`undo-bar${item.status === "failed" ? " failed" : ""}`}
+      className={`undo-bar${item.status === "failed" ? " failed" : ""}${item.status === "sending" ? " sending" : ""}`}
       role="status"
       aria-live="polite"
       style={props.offset ? { bottom: 22 + props.offset * 60 } : undefined}
     >
       {body}
-      <button className="undo-close" onClick={props.onDismiss} aria-label={t("dismiss")}>
-        <Icon name="x" size={12} />
-      </button>
+      {/* 正在发送时已经停不下来，不放关闭按钮 */}
+      {item.status !== "sending" && (
+        <button className="undo-close" onClick={props.onDismiss} aria-label={t("dismiss")}>
+          <Icon name="x" size={12} />
+        </button>
+      )}
     </div>
   );
 }
@@ -135,5 +141,24 @@ export function Toasts() {
         </div>
       ))}
     </div>
+  );
+}
+
+/** macOS 风格的菊花转圈：8 根短线由深到浅，按格转动（颜色跟随文字色） */
+function ActivitySpinner() {
+  return (
+    <svg className="send-spinner" viewBox="0 0 16 16" aria-hidden="true">
+      {Array.from({ length: 8 }, (_, i) => (
+        <line
+          key={i}
+          x1="8"
+          y1="2.2"
+          x2="8"
+          y2="5.2"
+          transform={`rotate(${-i * 45} 8 8)`}
+          strokeOpacity={1 - i * 0.11}
+        />
+      ))}
+    </svg>
   );
 }

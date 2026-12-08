@@ -531,6 +531,16 @@ impl ImapConn {
         Ok(fetches.iter().filter_map(|f| f.uid.map(|u| (u, flags_of(f)))).collect())
     }
 
+    /// 服务器上 UID ≥ from 的邮件（升序）。163 等服务器 UID 稀疏，按 UID 范围分批会发出大量空 FETCH，
+    /// 先用它列出真实存在的 UID 再按列表拉。`n:*` 在没有更大 UID 时也会返回最大那封，要过滤掉。
+    pub async fn search_uids_from(&mut self, from: u32) -> Result<Vec<u32>> {
+        let s = self.sess()?;
+        let set = tmo!(OP_TIMEOUT, s.uid_search(format!("UID {from}:*")))?;
+        let mut v: Vec<u32> = set.into_iter().filter(|u| *u >= from).collect();
+        v.sort_unstable();
+        Ok(v)
+    }
+
     pub async fn search_all_uids(&mut self) -> Result<HashSet<u32>> {
         let s = self.sess()?;
         tmo!(OP_TIMEOUT, s.uid_search("ALL"))
