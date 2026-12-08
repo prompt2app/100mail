@@ -466,6 +466,19 @@ impl Store {
     }
 
     /// 正文还没下载的最新邮件（UID，ID），预取正文用；不含带附件的（可能很大）。
+    /// 还没下载正文的邮件（不含废纸篓），新的在前：后台补下正文用，下完后正文也能搜到。
+    pub fn without_body(&self, account_id: &str, limit: i64) -> Result<Vec<(String, u32, String)>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT folder_id, uid, id FROM messages
+              WHERE account_id = ?1 AND deleted = 0 AND body_raw IS NULL
+                AND folder_id NOT IN (SELECT id FROM folders WHERE json_extract(data, '$.role') = 'trash')
+              ORDER BY date DESC LIMIT ?2",
+        )?;
+        let rows = st.query_map(params![account_id, limit], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u32, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn recent_without_body(&self, folder_id: &str, since_ms: i64, limit: i64) -> Result<Vec<(u32, String)>> {
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare(
@@ -1455,8 +1468,20 @@ fn build_filter(q: &ListQuery, now: i64) -> (String, Vec<Value>) {
 /// 一个全文搜索词：≥3 字符走 FTS5 trigram 子串匹配，更短的退化为 LIKE。
 fn push_text_term(term: &str, conds: &mut Vec<String>, ps: &mut Vec<Value>) {
     if term.chars().count() >= 3 {
-        conds.push("id IN (SELECT message_id FROM fts WHERE fts MATCH ?)".into());
+        // 标题、正文（全文索引），或者发件人 / 收件人的名字、邮箱
+        conds.push(
+            "(id IN (SELECT message_id FROM fts WHERE fts MATCH ?) \
+              OR json_extract(sum_json, '$.from.email') LIKE ? ESCAPE '\\' \
+              OR json_extract(sum_json, '$.from.name') LIKE ? ESCAPE '\\' \
+              OR EXISTS (SELECT 1 FROM json_each(sum_json, '$.to') j \
+                         WHERE json_extract(j.value, '$.email') LIKE ? ESCAPE '\\' OR json_extract(j.value, '$.name') LIKE ? ESCAPE '\\'))"
+                .into(),
+        );
         ps.push(Value::Text(format!("\"{}\"", term.replace('"', "\"\""))));
+        let pat = format!("%{}%", like_escape(term));
+        for _ in 0..4 {
+            ps.push(Value::Text(pat.clone()));
+        }
     } else {
         conds.push("(subject LIKE ? ESCAPE '\\' OR sum_json LIKE ? ESCAPE '\\')".into());
         let pat = format!("%{}%", like_escape(term));

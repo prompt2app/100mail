@@ -49,6 +49,14 @@ const PARTIAL_BODY_MIN: u64 = 1024 * 1024;
 /// 部分下载时一并下载的内嵌图片（有 Content-ID）上限，更大的当附件处理。
 const PARTIAL_INLINE_MAX: u64 = 512 * 1024;
 /// 正在后台补下载附件的邮件（防止同一封重复下载）
+/// 正在后台补下正文的账号（每个账号同时只跑一个）
+static BODY_BACKFILL: std::sync::LazyLock<std::sync::Mutex<HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+/// 补下正文失败过的邮件，本次运行内不再重试（避免每轮卡在同一封上）
+static BODY_BACKFILL_FAILED: std::sync::LazyLock<std::sync::Mutex<HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+/// 每轮最多补下多少封、最长多久（每轮同步后跑一次，约每分钟一轮）
+const BACKFILL_PER_ROUND: i64 = 80;
+const BACKFILL_BUDGET: Duration = Duration::from_secs(40);
+
 static FULL_BODY_JOBS: std::sync::LazyLock<std::sync::Mutex<HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
 /// 同步进行超过这么久时，「立即收取」会放弃这一轮重新开始的阈值。
@@ -590,6 +598,8 @@ impl Engine {
             if again {
                 continue;
             }
+            // 归档、已发送、自定义文件夹等的正文没提前下载，正文里的词搜不到：后台慢慢补下（单独一条连接，不耽误收新邮件）
+            self.spawn_body_backfill(&account_id);
             // 等待收件箱推送（IDLE）或定时检查，期间用户点刷新会立即唤醒。
             tokio::select! {
                 _ = wake.notified() => {}
@@ -1543,6 +1553,82 @@ impl Engine {
         }
         let raw = conn.fetch_raw(m.uid).await?;
         self.store_body(m, &raw)
+    }
+
+    /// 后台补下还没下载正文的邮件（新的在前，大附件只下正文），下完后正文能被搜索到。
+    fn spawn_body_backfill(self: &Arc<Self>, account_id: &str) {
+        if self.backfill_list(account_id).is_empty() || !BODY_BACKFILL.lock().unwrap_or_else(|e| e.into_inner()).insert(account_id.to_string()) {
+            return;
+        }
+        let this = Arc::clone(self);
+        let account_id = account_id.to_string();
+        tokio::spawn(async move {
+            let res = this.backfill_bodies(&account_id).await;
+            BODY_BACKFILL.lock().unwrap_or_else(|e| e.into_inner()).remove(&account_id);
+            if let Err(e) = res {
+                tracing::warn!("后台补下正文出错，下一轮再试：{e}");
+            }
+        });
+    }
+
+    fn backfill_list(&self, account_id: &str) -> Vec<(String, u32, String)> {
+        let failed = BODY_BACKFILL_FAILED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        match self.store.without_body(account_id, BACKFILL_PER_ROUND + failed.len() as i64) {
+            Ok(l) => l.into_iter().filter(|(_, _, id)| !failed.contains(id)).take(BACKFILL_PER_ROUND as usize).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// 补下一轮正文（最多 BACKFILL_PER_ROUND 封），返回下载了几封。
+    pub async fn backfill_bodies(&self, account_id: &str) -> Result<usize> {
+        let list = self.backfill_list(account_id);
+        if list.is_empty() {
+            return Ok(0);
+        }
+        let acc = self.store.get_account(account_id)?.ok_or_else(|| Error::msg("账号不存在"))?;
+        if !acc.enabled {
+            return Ok(0);
+        }
+        let cred = self.credential(&acc).await?;
+        let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+        let t0 = std::time::Instant::now();
+        let (mut n, mut fails) = (0, 0);
+        let mut current: Option<String> = None;
+        for (fid, _uid, id) in list {
+            if t0.elapsed() > BACKFILL_BUDGET || fails >= 3 {
+                break;
+            }
+            let Ok(Some(m)) = self.store.get_message(&id) else { continue };
+            if m.body_raw.is_some() {
+                continue;
+            }
+            if current.as_deref() != Some(fid.as_str()) {
+                let Some(f) = self.store.get_folder(&fid)? else { continue };
+                if let Err(e) = conn.select(&f.folder.path).await {
+                    tracing::warn!("[{}] 补下正文：打开文件夹 {} 失败：{e}", acc.email, f.folder.name);
+                    BODY_BACKFILL_FAILED.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+                    fails += 1;
+                    continue;
+                }
+                current = Some(fid.clone());
+            }
+            match self.download_body_on(&mut conn, m).await {
+                Ok(_) => {
+                    n += 1;
+                    fails = 0;
+                }
+                Err(e) => {
+                    tracing::debug!("补下正文失败：{e}");
+                    BODY_BACKFILL_FAILED.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+                    fails += 1;
+                }
+            }
+        }
+        conn.logout().await;
+        if n > 0 {
+            tracing::info!("[{}] 后台补下正文 {n} 封（{} ms）", acc.email, t0.elapsed().as_millis());
+        }
+        Ok(n)
     }
 
     /// 后台补下载只下了正文的邮件（附件）。同一封同时只下一次。

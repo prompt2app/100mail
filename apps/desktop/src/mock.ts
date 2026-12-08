@@ -720,7 +720,8 @@ function matchSearch(m: Msg, input: string): boolean {
   const fromText = addrText(m.from);
   for (const term of p.text) {
     const needle = lower(term);
-    const hit = needle.length >= 3 ? body.includes(needle) : body.includes(needle) || fromText.includes(needle);
+    // 和后端一致：标题、正文，或发件人 / 收件人的名字、邮箱
+    const hit = body.includes(needle) || fromText.includes(needle) || m.to.some((a) => addrText(a).includes(needle));
     if (!hit) return false;
   }
   for (const f of p.filters) {

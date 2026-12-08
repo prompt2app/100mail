@@ -2661,3 +2661,23 @@ async fn contacts_list_and_with_search() {
     h.engine.delete_contact("Zhang@Example.com").unwrap();
     assert!(h.engine.list_contacts("zhang").unwrap().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn body_backfill_makes_archived_body_searchable() {
+    let h = setup().await;
+    h.fake.add("Archive", &msg_raw("Duns 状态更新", "Apple Developer <developer@email.apple.com>", "Message-ID: <duns@x>\r\n", "贵公司的 D-U-N-S 编号为 413289605"), &["\\Seen"]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let search = |s: &str| {
+        let q = ListQuery { mailbox: MailboxRef::Everything { account_id: None }, search: Some(s.into()), unread_only: false, offset: 0, limit: 50, threaded: false };
+        h.engine.list_messages(&q).unwrap().total
+    };
+    assert_eq!(search("D-U-N-S"), 0, "归档邮件同步时只有邮件头，正文还没下载");
+    // 发件人名字、邮箱不用正文也能搜到
+    assert_eq!(search("Apple Developer"), 1);
+    assert_eq!(search("email.apple"), 1);
+    let n = h.engine.backfill_bodies(&h.account.id).await.unwrap();
+    assert!(n >= 1, "补下了 {n} 封");
+    assert_eq!(search("D-U-N-S"), 1, "补下正文后正文里的词能搜到");
+    assert_eq!(search("413289605"), 1);
+    assert_eq!(h.engine.backfill_bodies(&h.account.id).await.unwrap(), 0, "都下完了就不再连服务器");
+}
