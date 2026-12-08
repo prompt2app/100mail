@@ -127,6 +127,7 @@ pub fn run() {
             commands::list_folders,
             commands::create_folder,
             commands::list_contacts,
+            commands::check_update,
             commands::delete_contact,
             commands::sync_now,
             commands::list_messages,

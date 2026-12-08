@@ -241,6 +241,17 @@ export interface BlockImportResult {
   invalid: string[];
 }
 
+/** 检查新版本的结果（后端 mail_core::update::UpdateInfo） */
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  newer: boolean;
+  notes: string[];
+  publishedAt: string;
+  downloadUrl: string;
+  pageUrl: string;
+}
+
 export interface Settings {
   undoSendSeconds: number; // 0/5/10/20/30，默认 0（直接发送）
   threaded: boolean;
@@ -257,6 +268,8 @@ export interface Settings {
   replyView: "quick" | "expanded" | "window";
   /** 隐藏程序坞图标（仅 macOS）：改用菜单栏图标，关窗口后在后台继续收信 */
   hideDockIcon?: boolean;
+  /** 自动检查新版本（默认开） */
+  autoCheckUpdate?: boolean;
 }
 
 // ---- 事件载荷 ----

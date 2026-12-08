@@ -44,7 +44,7 @@ import type {
   Settings,
   ServerConfig,
   CliAccess,
-  CliStatus, Contact } from "./types";
+  CliStatus, Contact, UpdateInfo } from "./types";
 
 export const isTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -119,6 +119,9 @@ export const sendMail = (draft: Draft, sendAt?: number) => call<OutboxItem>("sen
 export const cancelSend = (outboxId: Id) => call<Draft>("cancel_send", { outboxId });
 export const listOutbox = () => call<OutboxItem[]>("list_outbox");
 export const retrySend = (outboxId: Id) => call<void>("retry_send", { outboxId });
+export const checkUpdate = () => call<UpdateInfo>("check_update");
+/** 菜单「检查更新」 */
+export const onCheckUpdate = (cb: () => void) => subscribe<null>("update://check", () => cb());
 export const listContacts = (query: string) => call<Contact[]>("list_contacts", { query });
 export const deleteContact = (email: string) => call<void>("delete_contact", { email });
 export const searchContacts = (prefix: string) => call<Address[]>("search_contacts", { prefix });

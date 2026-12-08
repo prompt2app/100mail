@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useExclusivePopup } from "../popups";
 import type { Account, Folder, FolderRole, MailboxRef } from "../types";
@@ -53,6 +53,8 @@ interface Props {
   onSyncAccount: (accountId?: string) => void;
   /** 通讯录是否打开（打开时其它项不高亮） */
   contactsActive?: boolean;
+  /** 侧栏底部的提示卡片（新版本提醒） */
+  notice?: ReactNode;
   onContacts?: () => void;
   onHide: () => void;
   /** 收起状态：整块隐藏（display none），由 App 记住 */
@@ -371,6 +373,7 @@ export function Sidebar(props: Props) {
         )}
       </div>
 
+      {props.notice}
       <div className="sidebar-foot">
         <button className="foot-account" onClick={props.onSettings} {...tipAttrs(t("settings"), ",")}>
           {accounts[0] ? (

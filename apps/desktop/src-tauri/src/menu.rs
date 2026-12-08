@@ -37,9 +37,6 @@ pub const LANGS: &[&str] = &["zh", "en", "ja", "ko"];
 // 仓库外链：检查更新 / 百邮帮助 / 反馈问题都从 REPO_URL 派生。改仓库地址只改这一处。
 // 【待确认】当前仍是占位地址 prompt2app/100mail，正式仓库地址确定后替换 REPO_URL。
 pub const REPO_URL: &str = "https://github.com/prompt2app/100mail";
-pub fn releases_url() -> String {
-    format!("{REPO_URL}/releases")
-}
 pub fn readme_url() -> String {
     format!("{REPO_URL}#readme")
 }
@@ -618,7 +615,10 @@ fn open_url(app: &AppHandle<Wry>, url: &str) {
 pub fn on_event(app: &AppHandle<Wry>, id: &str) {
     match id {
         "about" => crate::about::show(app),
-        "check-update" => open_url(app, &releases_url()),
+        // 在软件里检查（前端显示结果）；前端没响应也不要紧，用户可以在介绍页看
+        "check-update" => {
+            let _ = app.emit("update://check", ());
+        }
         "help" => open_url(app, &readme_url()),
         "feedback" => open_url(app, &issues_url()),
         "diagnostics" => copy_diagnostics(app),

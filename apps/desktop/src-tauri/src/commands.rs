@@ -621,6 +621,13 @@ pub async fn retry_send(state: State<'_, AppState>, outbox_id: String) -> CmdRes
 
 // ---------- 联系人与设置 ----------
 
+/// 查询最新版本（菜单「检查更新」和自动检查都用它）。
+#[tauri::command]
+pub async fn check_update() -> CmdResult<mail_core::update::UpdateInfo> {
+    let platform = if cfg!(target_os = "macos") { "macos" } else if cfg!(windows) { "windows" } else { "other" };
+    mail_core::update::check(env!("CARGO_PKG_VERSION"), platform).await.map_err(err)
+}
+
 #[tauri::command]
 pub async fn list_contacts(state: State<'_, AppState>, query: String) -> CmdResult<Vec<mail_core::model::Contact>> {
     engine(&state).list_contacts(&query).map_err(err)

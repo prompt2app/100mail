@@ -16,6 +16,7 @@ pub mod sanitize;
 pub mod sender_icon;
 pub mod smtp;
 pub mod store;
+pub mod update;
 pub mod vault_merge;
 #[cfg(feature = "vault-store")]
 pub mod vault_store;

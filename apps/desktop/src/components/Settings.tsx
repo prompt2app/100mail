@@ -322,6 +322,9 @@ function GeneralTab({ settings, onChange }: { settings: Settings; onChange: (s: 
       <Row label={t("senderIconsLabel")} hint={t("senderIconsHint")}>
         <Toggle on={settings.showSenderIcons} onChange={(v) => set("showSenderIcons", v)} />
       </Row>
+      <Row label={t("autoCheckUpdateLabel")} hint={t("autoCheckUpdateHint")}>
+        <Toggle on={settings.autoCheckUpdate !== false} onChange={(v) => set("autoCheckUpdate", v)} />
+      </Row>
       {!IS_WIN && (
         <Row label={t("hideDockIconLabel")} hint={t("hideDockIconHint")}>
           <Toggle on={!!settings.hideDockIcon} onChange={(v) => set("hideDockIcon", v)} />

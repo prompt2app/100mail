@@ -298,6 +298,7 @@ const DEFAULT_MOCK_SETTINGS: Settings = {
   showSenderIcons: true,
   replyView: "quick",
   hideDockIcon: false,
+  autoCheckUpdate: true,
 };
 /** 浏览器下没有 Rust 端的 kv 存储，设置（主题、界面大小等）存 localStorage，刷新后保持 */
 function loadMockSettings(): Settings {
@@ -1591,6 +1592,17 @@ export async function mockInvoke(cmd: string, args: Args = {}): Promise<unknown>
       processOutbox();
       return undefined;
     }
+    case "check_update":
+      // 演示数据：假装有新版本，方便看侧栏的更新提示
+      return {
+        current: "0.1.16",
+        latest: "0.1.17",
+        newer: true,
+        notes: ["所有文件夹的正文都能搜到：后台补下正文，断网也能搜", "搜索也匹配发件人和收件人", "修复若干问题"],
+        publishedAt: "2026-12-09T10:00:00+08:00",
+        downloadUrl: "https://prompt2app.dev/apps/100mail/",
+        pageUrl: "https://prompt2app.dev/apps/100mail/",
+      };
     case "list_contacts":
       return contactsFor(String(args.query ?? ""), 2000).filter((c) => !deletedContacts.has(c.email));
     case "delete_contact":

@@ -492,6 +492,8 @@ pub struct Settings {
     pub reply_view: ReplyView,
     /// 隐藏程序坞图标（仅 macOS）：开启后只在菜单栏显示图标，关窗口后在后台继续收信。
     pub hide_dock_icon: bool,
+    /// 自动检查新版本（启动后和每 12 小时查一次 Gitee / GitHub 的最新发行版，有新版在侧栏提示）。
+    pub auto_check_update: bool,
 }
 
 impl Default for Settings {
@@ -510,6 +512,7 @@ impl Default for Settings {
             show_sender_icons: true,
             reply_view: ReplyView::Quick,
             hide_dock_icon: false,
+            auto_check_update: true,
         }
     }
 }

@@ -2,6 +2,7 @@ import { actionForKey } from "./keymap";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import * as api from "./api";
 import type {
+  UpdateInfo,
   Account,
   Attachment,
   ChangedPayload,
@@ -34,6 +35,9 @@ import { PALETTE_EVENT, READER_CMD_EVENT } from "./commands";
 import { Toasts, UndoBar } from "./components/Feedback";
 import { BlockDialog, type BlockRequest } from "./components/BlockDialog";
 import { ContactsPane } from "./components/ContactsPane";
+import { UpdateCard } from "./components/UpdateCard";
+
+const SKIP_UPDATE_KEY = "100mail.update.skip";
 import { RuleDialog, type RuleRequest } from "./components/RuleDialog";
 import { Icon } from "./components/Icon";
 import { CommandPalette } from "./components/CommandPalette";
@@ -94,6 +98,7 @@ const DEFAULT_SETTINGS: Settings = {
   showSenderIcons: true,
   replyView: "quick",
   hideDockIcon: false,
+  autoCheckUpdate: true,
 };
 
 /** 界面大小对应的缩放系数（标准档即第 9 节尺寸表；小 ×0.92、大 ×1.12），与 global.css 的 --ui-scale 一致 */
@@ -257,6 +262,8 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   const [settingsOpen, setSettingsOpen] = useState(false);
   // 通讯录：打开时中间和右边两栏换成联系人列表 / 详情
   const [contactsOpen, setContactsOpen] = useState(false);
+  // 新版本提醒：启动 15 秒后、之后每 12 小时查一次；跳过的版本不再提示（菜单「检查更新」仍会显示）
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [layout, setLayout] = useState<Layout>(loadLayout);
@@ -1538,6 +1545,38 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     handle.addEventListener("pointercancel", up);
   };
 
+  const autoCheckUpdate = settings.autoCheckUpdate !== false;
+  useEffect(() => {
+    if (!autoCheckUpdate) return;
+    const run = () =>
+      api
+        .checkUpdate()
+        .then((i) => {
+          if (i.newer && localStorage.getItem(SKIP_UPDATE_KEY) !== i.latest) setUpdate(i);
+        })
+        .catch(() => {});
+    const first = window.setTimeout(run, 15_000);
+    const every = window.setInterval(run, 12 * 3600_000);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(every);
+    };
+  }, [autoCheckUpdate]);
+  // 菜单「检查更新」：手动检查，结果用提示条告诉用户
+  useEffect(
+    () =>
+      api.onCheckUpdate(() => {
+        api
+          .checkUpdate()
+          .then((i) => {
+            if (i.newer) setUpdate(i);
+            else toastRef.current.push(tRef.current("updateLatest", { v: i.current }));
+          })
+          .catch((e) => toastRef.current.push(tRef.current("updateCheckFailed", { e: String(e) }), "error"));
+      }),
+    [],
+  );
+
   // 第 8 轮 (4)：窗口拖动兜底（点过邮件正文 iframe 后仍能拖动顶部空白，见 windowDrag.ts）
   useEffect(() => installWindowDrag(), []);
 
@@ -1741,6 +1780,18 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
           folders={activeFolders}
           mailbox={mailbox}
           counts={{ unread: unreadTotal, snoozed: snoozedCount, scheduled: scheduledCount }}
+          notice={
+            update ? (
+              <UpdateCard
+                info={update}
+                onClose={() => setUpdate(null)}
+                onSkip={() => {
+                  localStorage.setItem(SKIP_UPDATE_KEY, update.latest);
+                  setUpdate(null);
+                }}
+              />
+            ) : undefined
+          }
           contactsActive={contactsOpen}
           onContacts={() => setContactsOpen(true)}
           onSelect={(m) => {
