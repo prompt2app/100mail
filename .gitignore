@@ -15,6 +15,9 @@ apps/desktop/src-tauri/gen/
 *.db-wal
 *.log
 
+# Google OAuth 客户端（打包时由 mail-core/build.rs 编进程序，不进仓库）
+google-oauth.json
+
 # macOS / 编辑器
 .DS_Store
 .idea/
