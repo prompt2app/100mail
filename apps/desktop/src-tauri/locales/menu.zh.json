@@ -5,6 +5,8 @@
   "about.website": "官网",
   "about.source": "源代码",
   "about.license": "AGPL-3.0 开源许可",
+  "about.madeWith": "百邮是用 Prompt2App 说一句话生成的，你也可以做一个自己的软件",
+  "about.tryIt": "去试试 →",
   "app.check-update": "检查更新…",
   "app.diagnostics": "诊断信息",
   "app.settings": "设置…",

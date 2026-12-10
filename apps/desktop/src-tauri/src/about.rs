@@ -7,6 +7,15 @@
 
 use tauri::{AppHandle, Wry};
 
+/// 「去试试」链接：Prompt2App 生成页，按界面语言选中/英/日版，带 ref 方便官网统计来源。
+fn builder_url(lang: &str) -> &'static str {
+    match lang {
+        "zh" => "https://prompt2app.dev/builder/?ref=100mail",
+        "ja" => "https://prompt2app.dev/ja/builder/?ref=100mail",
+        _ => "https://prompt2app.dev/en/builder/?ref=100mail",
+    }
+}
+
 /// 「关于」面板说明区的 HTML（单独拆出来便于测试）。
 pub fn credits_html(lang: &str) -> String {
     use crate::menu::{text, REPO_URL};
@@ -23,11 +32,15 @@ pub fn credits_html(lang: &str) -> String {
             r#"<meta charset="utf-8">"#,
             r#"<div style="font-family:-apple-system,'PingFang SC',sans-serif;font-size:13px;line-height:1.7;text-align:center;color:#000">"#,
             "<div>{tagline}</div>",
+            r#"<div style="font-size:12px">{made} <a href="{builder}">{try_it}</a></div>"#,
             r#"<div style="font-size:12px">{site}<br>{source}</div>"#,
             r#"<div style="font-size:11px;color:#666">{license}</div>"#,
             "</div>"
         ),
         tagline = esc(text(lang, "about.tagline")),
+        made = esc(text(lang, "about.madeWith")),
+        try_it = esc(text(lang, "about.tryIt")),
+        builder = builder_url(lang),
         site = link("about.website", SITE_URL),
         source = link("about.source", REPO_URL),
         license = esc(text(lang, "about.license")),
@@ -101,6 +114,7 @@ mod tests {
             let h = credits_html(lang);
             assert!(h.contains(r#"href="https://prompt2app.dev""#), "{lang}");
             assert!(h.contains(crate::menu::REPO_URL), "{lang}");
+            assert!(h.contains("/builder/?ref=100mail"), "{lang}");
             assert!(!h.contains("about."), "{lang} 缺文案：{h}");
             assert!(h.starts_with(r#"<meta charset="utf-8">"#), "{lang} 要声明 UTF-8，否则乱码");
         }
