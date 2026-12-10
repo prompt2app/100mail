@@ -2513,7 +2513,7 @@ dependencies = [
 
 [[package]]
 name = "mail-cli"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "keyring",
  "mail-core",
@@ -2524,7 +2524,7 @@ dependencies = [
 
 [[package]]
 name = "mail-core"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "ammonia",
  "async-imap",
@@ -2566,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "mail100-desktop"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "base64 0.22.1",
  "block2",
