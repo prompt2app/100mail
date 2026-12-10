@@ -146,10 +146,80 @@ pub fn decode_with_label(bytes: &[u8], label: &str) -> Option<String> {
     if had_errors { None } else { Some(cow.into_owned()) }
 }
 
-/// 摘要：压缩空白后取前 120 个字符。
+/// 摘要：去掉 Markdown 标记（标题 #、加粗 **、列表符号、代码块、表格线、链接网址等），压缩空白后取前 120 个字符。
 pub fn snippet_of(text: &str) -> String {
-    let collapsed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let plain: Vec<String> = text.lines().map(strip_markdown_line).collect();
+    let collapsed: String = plain.iter().flat_map(|l| l.split_whitespace()).collect::<Vec<_>>().join(" ");
     collapsed.chars().take(120).collect()
+}
+
+/// 一行 Markdown → 纯文字（只给摘要用，宁可少删也不误删正文）。
+fn strip_markdown_line(line: &str) -> String {
+    let mut t = line.trim();
+    // 代码块围栏、分隔线、表格分隔行：整行不要
+    if t.starts_with("```") || t.starts_with("~~~") {
+        return String::new();
+    }
+    if t.len() >= 3 && t.chars().all(|c| matches!(c, '-' | '=' | '*' | '_' | '|' | ':' | ' ')) {
+        return String::new();
+    }
+    // 引用 >
+    while let Some(rest) = t.strip_prefix('>') {
+        t = rest.trim_start();
+    }
+    // 标题 #
+    let hashes = t.chars().take_while(|&c| c == '#').count();
+    if (1..=6).contains(&hashes) && t[hashes..].starts_with([' ', '\t']) {
+        t = t[hashes..].trim_start();
+    }
+    // 无序列表符号、任务框
+    for m in ["- ", "* ", "+ "] {
+        if let Some(rest) = t.strip_prefix(m) {
+            t = rest.trim_start();
+            break;
+        }
+    }
+    for m in ["[ ] ", "[x] ", "[X] "] {
+        if let Some(rest) = t.strip_prefix(m) {
+            t = rest;
+            break;
+        }
+    }
+    // 表格行：竖线换成空格
+    let table = t.starts_with('|');
+    // 行内：[文字](网址) / ![说明](网址) 只留文字；去掉 ** __ ~~ `
+    let chars: Vec<char> = t.chars().collect();
+    let mut out = String::with_capacity(t.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '[' || (c == '!' && chars.get(i + 1) == Some(&'[')) {
+            let open = if c == '!' { i + 1 } else { i };
+            if let Some(close) = (open + 1..chars.len()).find(|&k| chars[k] == ']') {
+                if chars.get(close + 1) == Some(&'(') {
+                    if let Some(end) = (close + 2..chars.len()).find(|&k| chars[k] == ')' || chars[k].is_whitespace()) {
+                        if chars[end] == ')' {
+                            out.extend(&chars[open + 1..close]);
+                            i = end + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        let next = chars.get(i + 1).copied();
+        if (c == '*' && next == Some('*')) || (c == '_' && next == Some('_')) || (c == '~' && next == Some('~')) {
+            i += 2;
+            continue;
+        }
+        if c == '`' {
+            i += 1;
+            continue;
+        }
+        out.push(if table && c == '|' { ' ' } else { c });
+        i += 1;
+    }
+    out
 }
 
 /// 去掉 Re:/Fwd:/回复：/转发： 等前缀后的主题，用于无 Message-ID 时的会话归并。
@@ -340,6 +410,16 @@ fn decode_data_image(uri: &str) -> Option<(String, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snippet_strips_markdown() {
+        let md = "# 周报（12-09）\n\n## 总体\n共 **13 条**，见 [PR #12](https://github.com/x/y/pull/12)\n- [x] 修复 `export_pdf`\n> 引用\n\n| 模块 | 状态 |\n|:---|---:|\n| 导入 | 完成 |\n```bash\npnpm build\n```\n---\n#482 snake_case C# a*b";
+        assert_eq!(
+            snippet_of(md),
+            "周报（12-09） 总体 共 13 条，见 PR #12 修复 export_pdf 引用 模块 状态 导入 完成 pnpm build #482 snake_case C# a*b"
+        );
+        assert_eq!(snippet_of("Hi Wei,\n\nSee you  there"), "Hi Wei, See you there");
+    }
 
     #[test]
     fn data_images_become_cid_parts() {

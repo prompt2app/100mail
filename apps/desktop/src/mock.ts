@@ -404,6 +404,7 @@ interface Seed {
   att?: [string, number][];
   banner?: { text: string; color: number }; // 营销邮件：远程图片横幅
   snooze?: number; // 分钟后回到收件箱
+  plain?: boolean; // 只有纯文本正文（不生成 html），比如 Markdown 写的邮件
 }
 
 const ME_QQ: [string, string] = ["林微", "linwei@example.com"];
@@ -422,6 +423,8 @@ const SEEDS: Seed[] = [
     text: "@chenyu 在 #482 中留言：\n\n导出的 PDF 中中文字体显示为方框，macOS 13 以上复现。\n\n查看 Issue: https://github.com/example/prompt2app/issues/482" },
   { a: "qq", f: "inbox", from: ["陈昱", "chenyu@bytecraft.cn"], subj: "明天的排期能帮我确认一下吗", ago: 85, flags: "s",
     text: "嗨，明天 10 点的需求对齐我可能会晚 15 分钟，你那边先开始可以吗？\n另外把「导入」那张卡片的文案也帮我看下。" },
+  { a: "qq", f: "inbox", from: ["周子航", "zihang@bytecraft.cn"], subj: "【周报】第 49 周 · 导入导出模块", ago: 150, flags: "u", plain: true,
+    text: "# 第 49 周周报\n\n大家好，本周进展如下：\n\n## 已完成\n- **一键导入**上线，见 [PR #128](https://github.com/example/prompt2app/pull/128)\n- 修复 `export_pdf` 中文字体显示方框\n  - macOS 13 以上复现，已加回退字体\n- [x] 暗色模式对比图\n- [ ] 导出 Excel 的列宽自适应\n\n## 进度\n\n| 模块 | 状态 | 负责人 |\n|:---|:---:|---:|\n| 导入 | ✅ 已上线 | 子航 |\n| 导出 | 进行中 | 若溪 |\n\n> 下周一前请把评审意见回复到 Issue 里。\n\n```bash\npnpm build && pnpm test\n```\n\n---\n谢谢！\n子航" },
   { a: "qq", f: "inbox", from: ["京东物流", "noreply@jdl.com"], subj: "您的包裹已签收，感谢使用京东物流", ago: 190,
     text: "您的包裹（运单号 JD0088213907）已于 14:22 签收，签收人：本人。如有疑问请联系客服。" },
   { a: "qq", f: "inbox", from: ["Ada Park", "ada@northwind.io"], subj: "Invitation: Design sync — Thu 10:30", ago: 260, flags: "p",
@@ -568,6 +571,9 @@ function makeMessage(s0: Seed, index: number): Msg {
       `src="${bannerSvg(color, headline)}"`,
     )}${body}</div>`;
     fullHtmlCache.set(id, remoteHtml);
+  } else if (!html && text && s.plain) {
+    // 和后端 text_to_html 一样：纯文本转义后把换行换成 <br>
+    html = `<div>${esc(text).replace(/\n/g, "<br>")}</div>`;
   } else if (!html && text) {
     html = wrapHtml(textToParas(text));
   } else if (html && !text) {

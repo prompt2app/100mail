@@ -1,4 +1,5 @@
 import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { cleanSnippet } from "../markdown";
 import type { Account, DateRange, Folder, Id, MessageSummary } from "../types";
 import { useT } from "../context";
 import { addressLabel, folderDisplayName, formatTime, groupMessages, avatarColor, initials } from "../utils";
@@ -630,7 +631,7 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
                       <span className={`row-subject${props.draftMode && !m.subject ? " row-draft-none" : ""}`}>{m.subject || t("noSubject")}</span>
                       {m.threadCount > 1 && !props.draftMode && <span className="thread-count">{m.threadCount}</span>}
                     </div>
-                    <div className="row-snippet">{m.snippet}</div>
+                    <div className="row-snippet">{cleanSnippet(m.snippet)}</div>
                   </div>
                   <div className="row-meta">
                     {/* 第 43 节第 3 条：置顶邮件在时间下方显示橙色实心图钉（样式在 r11-fixes.css） */}

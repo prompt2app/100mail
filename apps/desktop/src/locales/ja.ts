@@ -120,6 +120,8 @@ export const ja: Record<TranslationKey, string> = {
   saveAs: "名前を付けて保存…",
   forwardedAttachment: "元のメールから",
   noContent: "（このメールに本文はありません）",
+  mdShowSource: "原文を表示",
+  mdShowRendered: "Markdown で表示",
   toolArchive: "アーカイブ",
   toolCloseReader: "閲覧を閉じる",
   toolTrash: "削除",

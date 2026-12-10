@@ -120,6 +120,8 @@ export const ko: Record<TranslationKey, string> = {
   saveAs: "다른 이름으로 저장…",
   forwardedAttachment: "원본 메일에서",
   noContent: "(이 메일에는 본문이 없습니다)",
+  mdShowSource: "원문 보기",
+  mdShowRendered: "Markdown으로 보기",
   toolArchive: "보관",
   toolCloseReader: "읽기 닫기",
   toolTrash: "삭제",

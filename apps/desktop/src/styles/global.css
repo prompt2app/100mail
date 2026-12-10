@@ -1524,6 +1524,27 @@ kbd {
   border-top: 1px solid var(--line);
 }
 
+/* 日期 + 下面的「显示原文 / 按 Markdown 显示」切换 */
+.card-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.md-toggle {
+  padding: 1px 0;
+  border: 0;
+  background: none;
+  font-size: var(--fs-xs);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.md-toggle:hover {
+  text-decoration: underline;
+}
+
 .html-frame {
   display: block;
   width: 100%;

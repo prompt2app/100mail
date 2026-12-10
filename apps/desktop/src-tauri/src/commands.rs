@@ -680,7 +680,11 @@ pub fn set_dock_badge(window: tauri::WebviewWindow, count: Option<i64>) -> CmdRe
     // 隐藏了程序坞图标时，未读数显示在菜单栏图标旁边
     #[cfg(target_os = "macos")]
     crate::tray::set_unread(window.app_handle(), Some(c.unwrap_or(0)));
-    #[cfg(not(windows))]
+    // macOS：直接设置程序坞图标的角标并强制重画。只调 set_badge_count(None) 时，
+    // 偶尔出现「日志里已清除、程序坞上还挂着旧数字」的情况，所以清除时先设空串再设 nil，最后 display()
+    #[cfg(target_os = "macos")]
+    let r = window.app_handle().run_on_main_thread(move || mac_dock_badge(c));
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     let r = window.set_badge_count(c);
     // Windows 任务栏不支持数字角标，用叠加图标（任务栏按钮右下角的红色圆点 1–9、9+）
     #[cfg(windows)]
@@ -690,6 +694,23 @@ pub fn set_dock_badge(window: tauri::WebviewWindow, count: Option<i64>) -> CmdRe
         Err(e) => tracing::warn!("未读角标设置失败：{e}"),
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn mac_dock_badge(count: Option<i64>) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::NSString;
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let tile = NSApplication::sharedApplication(mtm).dockTile();
+    match count {
+        Some(n) => tile.setBadgeLabel(Some(&NSString::from_str(&n.to_string()))),
+        None => {
+            tile.setBadgeLabel(Some(&NSString::from_str("")));
+            tile.setBadgeLabel(None);
+        }
+    }
+    tile.display();
 }
 
 #[cfg(windows)]

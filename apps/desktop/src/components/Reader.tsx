@@ -7,6 +7,7 @@ import { addressList, addressLabel, avatarColor, formatDateTime, formatFullDate,
 import { copyToClipboard, messageLink, messageToMarkdown, messageToPlainText, printMessages, safeFileName } from "../readerTools";
 import { PALETTE_EVENT, READER_CMD_EVENT } from "../commands";
 import { HtmlFrame } from "./HtmlFrame";
+import { cleanSnippet, isPlainHtml, looksLikeMarkdown, markdownToHtml } from "../markdown";
 import { Icon, type IconName } from "./Icon";
 import { ReaderMoreMenu } from "./ReaderMoreMenu";
 import { DraftCard } from "./DraftCard";
@@ -429,6 +430,14 @@ function MessageCard({ m, open, isLatest, lang, accountEmail, mine, onToggle, re
   const from = addressLabel(m.from);
   const html = remoteHtml ?? m.html;
   const bodyHtml = useMemo(() => html ?? "", [html]);
+  // 纯文本邮件里写的是 Markdown：默认按 Markdown 渲染，可切回原文
+  // 纯文本邮件（后端会把纯文本包成 <div>…<br>…</div> 再给过来）：可切换按 Markdown 显示；
+  // 内容看起来是 Markdown 时默认就按 Markdown 显示，用户手动切过就以用户的为准
+  const plainText = useMemo(() => !!m.text?.trim() && isPlainHtml(bodyHtml), [bodyHtml, m.text]);
+  const autoMd = useMemo(() => plainText && looksLikeMarkdown(m.text ?? ""), [plainText, m.text]);
+  const [mdChoice, setMdChoice] = useState<boolean | null>(null);
+  const showMd = plainText && (mdChoice ?? autoMd);
+  const mdHtml = useMemo(() => (showMd ? markdownToHtml(m.text ?? "") : ""), [showMd, m.text]);
   const isMe = accountEmail && m.from.email.toLowerCase() === accountEmail.toLowerCase();
 
   if (!open) {
@@ -437,7 +446,7 @@ function MessageCard({ m, open, isLatest, lang, accountEmail, mine, onToggle, re
         <div className="avatar small" style={{ background: avatarColor(m.from.email) }}>{initials(from)}</div>
         <div className="collapsed-main">
           <span className="collapsed-from">{from}</span>
-          <span className="collapsed-snippet">{m.snippet}</span>
+          <span className="collapsed-snippet">{cleanSnippet(m.snippet)}</span>
         </div>
         <span className="collapsed-time">{formatDateTime(m.date, lang)}</span>
       </article>
@@ -467,7 +476,14 @@ function MessageCard({ m, open, isLatest, lang, accountEmail, mine, onToggle, re
             </div>
           )}
         </div>
-        <time className="card-date" title={formatFullDate(m.date, lang)}>{formatDateTime(m.date, lang)}</time>
+        <div className="card-meta">
+          <time className="card-date" title={formatFullDate(m.date, lang)}>{formatDateTime(m.date, lang)}</time>
+          {plainText && (
+            <button className="md-toggle" onClick={() => setMdChoice(!showMd)}>
+              {showMd ? t("mdShowSource") : t("mdShowRendered")}
+            </button>
+          )}
+        </div>
         {!isLatest && (
           <button className="icon-btn ghost" onClick={onToggle} {...tipAttrs(t("collapseCard"))}>
             <Icon name="chevronDown" size={14} style={{ transform: "rotate(180deg)" }} />
@@ -490,7 +506,9 @@ function MessageCard({ m, open, isLatest, lang, accountEmail, mine, onToggle, re
       )}
 
       <div className="card-body">
-        {bodyHtml ? (
+        {showMd ? (
+          <HtmlFrame html={mdHtml} onLink={actions.openLink} dark={dark} />
+        ) : bodyHtml ? (
           <HtmlFrame html={bodyHtml} onLink={actions.openLink} dark={dark} />
         ) : (
           <div className="plain-body">{m.text ? m.text : <span className="faint">{t("noContent")}</span>}</div>
