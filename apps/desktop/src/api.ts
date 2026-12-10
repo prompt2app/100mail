@@ -9,6 +9,7 @@ import { mockInvoke, mockListen } from "./mock";
 import type { Lang } from "./i18n";
 import type {
   AccountStepPayload,
+  AddressBook,
   AuthCodePayload,
   AuthProviderId,
   DateCount,
@@ -125,6 +126,10 @@ export const onCheckUpdate = (cb: () => void) => subscribe<null>("update://check
 export const listContacts = (query: string) => call<Contact[]>("list_contacts", { query });
 export const deleteContact = (email: string) => call<void>("delete_contact", { email });
 export const searchContacts = (prefix: string) => call<Address[]>("search_contacts", { prefix });
+/** 写信时的通讯录窗口数据（只读本地） */
+export const getAddressBook = () => call<AddressBook>("address_book");
+/** 从邮箱服务器同步通讯录；force=false 时最近 6 小时同步过的跳过。返回同步了几个账号 */
+export const syncAddressBooks = (force: boolean) => call<number>("sync_address_books", { force });
 
 // ---------------------------------------------------------------------------
 // 设置

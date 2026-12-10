@@ -70,6 +70,8 @@ permissions = [
   "allow-list-outbox",
   "allow-retry-send",
   "allow-search-contacts",
+  "allow-address-book",
+  "allow-sync-address-books",
   "allow-get-settings",
   "allow-set-settings",
   "allow-request-notification-permission",

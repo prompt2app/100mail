@@ -62,6 +62,23 @@ export interface Contact {
   count: number;
 }
 
+/** 通讯录窗口里的一个来源：某个邮箱账号在服务器上的通讯录（LHZP-3542） */
+export interface AddressBookSource {
+  accountId: Id;
+  accountEmail: string;
+  contacts: Address[];
+  /** 上次成功同步的时间（毫秒） */
+  syncedAt: number | null;
+  /** 上次同步失败的原因 */
+  error: string | null;
+}
+
+/** 写信时的通讯录窗口：最近联系人 + 各邮箱服务器上的通讯录 */
+export interface AddressBook {
+  recent: Contact[];
+  sources: AddressBookSource[];
+}
+
 export interface MessageSummary {
   id: Id;
   accountId: Id;

@@ -69,6 +69,11 @@ const MIGRATIONS: &[&str] = &[
         created_at INTEGER NOT NULL, hits INTEGER NOT NULL DEFAULT 0, last_hit_at INTEGER NULL,
         conditions TEXT NOT NULL, action TEXT NOT NULL);
     "#,
+    // LHZP-3542：邮箱服务器上的通讯录（CardDAV），按账号整表替换；和本机自动记的 contacts 分开存。
+    r#"
+    CREATE TABLE server_contacts (account_id TEXT NOT NULL, email TEXT NOT NULL, name TEXT,
+        PRIMARY KEY (account_id, email));
+    "#,
 ];
 
 /// 停用账号（第 37 节）的子查询：列表、搜索、归档、角标都排除它们的邮件。
@@ -281,6 +286,7 @@ impl Store {
         // 只属于该账号的黑名单规则一并删除；所有账号共用的规则保留
         tx.execute("DELETE FROM blocklist WHERE account_id = ?1", params![id])?;
         tx.execute("DELETE FROM rules WHERE account_id = ?1", params![id])?;
+        tx.execute("DELETE FROM server_contacts WHERE account_id = ?1", params![id])?;
         tx.execute("DELETE FROM accounts WHERE id = ?1", params![id])?;
         tx.commit()?;
         Ok(())
@@ -819,13 +825,66 @@ impl Store {
         Ok(())
     }
 
+    /// 写信联想：本机往来过的人在前（按往来次数），再补服务器通讯录里的人；同一邮箱只出现一次。
     pub fn search_contacts(&self, prefix: &str, limit: i64) -> Result<Vec<Address>> {
         let c = self.conn.lock().unwrap();
-        let pat = format!("{}%", prefix.to_lowercase());
+        let pat = format!("{}%", like_escape(&prefix.to_lowercase()));
         let mut st = c.prepare(
-            "SELECT email, name FROM contacts WHERE email LIKE ?1 OR name LIKE ?1 ORDER BY count DESC, email LIMIT ?2",
+            "SELECT email, name FROM contacts
+             WHERE email LIKE ?1 ESCAPE '\\' OR lower(COALESCE(name, '')) LIKE ?1 ESCAPE '\\'
+             ORDER BY count DESC, email LIMIT ?2",
         )?;
-        let rows = st.query_map(params![pat, limit], |r| {
+        let mut out: Vec<Address> = st
+            .query_map(params![pat, limit], |r| {
+                Ok(Address { email: r.get(0)?, name: r.get::<_, Option<String>>(1)?.filter(|s| !s.is_empty()) })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        if (out.len() as i64) < limit {
+            let mut st = c.prepare(
+                "SELECT email, name FROM server_contacts
+                 WHERE (email LIKE ?1 ESCAPE '\\' OR lower(COALESCE(name, '')) LIKE ?1 ESCAPE '\\')
+                   AND account_id NOT IN (SELECT id FROM accounts WHERE json_extract(data, '$.enabled') = 0)
+                 ORDER BY COALESCE(NULLIF(name, ''), email) LIMIT ?2",
+            )?;
+            let more = st.query_map(params![pat, limit * 2], |r| {
+                Ok(Address { email: r.get(0)?, name: r.get::<_, Option<String>>(1)?.filter(|s| !s.is_empty()) })
+            })?;
+            for a in more {
+                let a = a?;
+                if out.len() as i64 >= limit {
+                    break;
+                }
+                if !out.iter().any(|x| x.email == a.email) {
+                    out.push(a);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// 用服务器上读到的通讯录整表替换这个账号原来的记录。
+    pub fn replace_server_contacts(&self, account_id: &str, list: &[Address]) -> Result<()> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction()?;
+        tx.execute("DELETE FROM server_contacts WHERE account_id = ?1", params![account_id])?;
+        {
+            let mut st = tx.prepare("INSERT OR IGNORE INTO server_contacts(account_id, email, name) VALUES(?1, ?2, ?3)")?;
+            for a in list {
+                st.execute(params![account_id, a.email.to_lowercase(), a.name])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// 某个账号的服务器通讯录（按名字排序，没名字的按邮箱排在后面）。
+    pub fn list_server_contacts(&self, account_id: &str) -> Result<Vec<Address>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(
+            "SELECT email, name FROM server_contacts WHERE account_id = ?1
+             ORDER BY (name IS NULL OR name = ''), COALESCE(NULLIF(name, ''), email)",
+        )?;
+        let rows = st.query_map(params![account_id], |r| {
             Ok(Address { email: r.get(0)?, name: r.get::<_, Option<String>>(1)?.filter(|s| !s.is_empty()) })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1642,7 +1701,7 @@ mod round2_tests {
             .unwrap();
         }
         let st = Store::open(&path).unwrap();
-        assert_eq!(st.schema_version().unwrap(), 4);
+        assert_eq!(st.schema_version().unwrap(), MIGRATIONS.len() as u32);
         let acc = st.get_account("a1").unwrap().expect("旧账号保留");
         assert_eq!(acc.auth_type, AuthType::Password, "旧数据默认 password");
         assert!(st.list_block_rules().unwrap().is_empty());
@@ -1769,5 +1828,35 @@ mod search_tests {
         // 三个字符以下退化为 LIKE，且通配符被转义
         assert_eq!(ids(&st, "张%", all.clone()), Vec::<String>::new());
         assert_eq!(ids(&st, "会议", MailboxRef::Role { role: FolderRole::Inbox, account_id: None }), vec!["m2", "m4"]);
+    }
+}
+
+#[cfg(test)]
+mod server_contacts_tests {
+    use super::*;
+
+    fn a(email: &str, name: Option<&str>) -> Address {
+        Address { email: email.into(), name: name.map(str::to_string) }
+    }
+
+    #[test]
+    fn replace_list_and_search() {
+        let st = Store::open_in_memory().unwrap();
+        st.bump_contact("wang@x.com", Some("王五")).unwrap();
+        st.replace_server_contacts("acc1", &[a("Wang@X.com", Some("王五服务器")), a("wei@y.com", Some("魏")), a("zz@z.com", None)]).unwrap();
+        // 列表：有名字的在前、按名字排；邮箱统一小写
+        let l = st.list_server_contacts("acc1").unwrap();
+        assert_eq!(l.iter().map(|x| x.email.as_str()).collect::<Vec<_>>(), vec!["wang@x.com", "wei@y.com", "zz@z.com"]);
+        // 联想：本机往来过的在前，同一邮箱只出现一次（用本机记的名字）
+        let s = st.search_contacts("w", 8).unwrap();
+        assert_eq!(s, vec![a("wang@x.com", Some("王五")), a("wei@y.com", Some("魏"))]);
+        // 按名字也能搜到服务器联系人
+        assert_eq!(st.search_contacts("魏", 8).unwrap(), vec![a("wei@y.com", Some("魏"))]);
+        // 整表替换
+        st.replace_server_contacts("acc1", &[a("new@n.com", None)]).unwrap();
+        assert_eq!(st.list_server_contacts("acc1").unwrap().len(), 1);
+        // 删除账号时一并删除
+        st.delete_account("acc1").unwrap();
+        assert!(st.list_server_contacts("acc1").unwrap().is_empty());
     }
 }

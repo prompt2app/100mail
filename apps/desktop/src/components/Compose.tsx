@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type MutableRefObject, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { AddressBookDialog } from "./AddressBookDialog";
 import { signatureHtml } from "../signature";
 import type { Account, Address, Attachment, Draft, Id } from "../types";
 import { useT } from "../context";
-import { isTauri, onFileDrop, pickFiles, saveDraft, searchContacts, type PickedFile } from "../api";
+import { isTauri, onFileDrop, pickFiles, saveDraft, searchContacts, syncAddressBooks, type PickedFile } from "../api";
 import { pressClick } from "../click";
 import { addressLabel, avatarColor, formatSize, initials, isEmail, parseAddressInput, safeHtml, timeFor, parseLocalDateTime, type TimeOption } from "../utils";
 import { Icon, type IconName } from "./Icon";
@@ -64,6 +65,11 @@ export function Compose(props: Props) {
   const editorRef = useRef<HTMLDivElement | null>(null);
 
   const account = accounts.find((a) => a.id === accountId) ?? accounts[0];
+
+  // 后台同步邮箱服务器上的通讯录（6 小时内同步过的跳过），写信联想就能搜到（LHZP-3542）
+  useEffect(() => {
+    void syncAddressBooks(false).catch(() => {});
+  }, []);
 
   // 初始化正文：正文 + 签名 + 引用
   useEffect(() => {
@@ -699,9 +705,15 @@ function RecipientField(props: { label: string; value: Address[]; placeholder: s
     return false;
   };
 
+  const [bookOpen, setBookOpen] = useState(false);
+  const { t } = useT();
+
   return (
     <div className="field-row recipients">
-      <span className="field-label">{props.label}</span>
+      {/* 点标签或行末图标打开通讯录窗口（LHZP-3542） */}
+      <button type="button" className="field-label field-label-btn" onClick={() => setBookOpen(true)} {...tipAttrs(t("abOpen"))}>
+        {props.label}
+      </button>
       <div className="chips" onClick={() => inputRef.current?.focus()}>
         {props.value.map((a) => (
           <span className="chip" key={a.email} title={a.email}>
@@ -797,7 +809,25 @@ function RecipientField(props: { label: string; value: Address[]; placeholder: s
           </div>
         )}
       </div>
+      <button type="button" className="icon-btn ghost ab-open" onClick={() => setBookOpen(true)} {...tipAttrs(t("abOpen"))} aria-label={t("abOpen")}>
+        <Icon name="user" size={14} />
+      </button>
       {props.extra}
+      {bookOpen && (
+        <AddressBookDialog
+          title={t("abTitle")}
+          value={props.value}
+          onClose={() => {
+            setBookOpen(false);
+            inputRef.current?.focus();
+          }}
+          onDone={(v) => {
+            props.onChange(v);
+            setBookOpen(false);
+            inputRef.current?.focus();
+          }}
+        />
+      )}
     </div>
   );
 }

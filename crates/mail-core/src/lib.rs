@@ -2,6 +2,7 @@
 //! 接口约定见仓库根目录 DESIGN.md。
 
 pub mod blocklist;
+pub mod carddav;
 pub mod cli_support;
 pub mod engine;
 pub mod export;

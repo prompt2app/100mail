@@ -2005,6 +2005,66 @@ impl Engine {
         self.store.search_contacts(prefix, 8)
     }
 
+    /// 能读服务器通讯录的账号：已启用、用授权码登录、邮箱服务商支持 CardDAV。
+    fn address_book_accounts(&self) -> Result<Vec<(Account, &'static str)>> {
+        Ok(self
+            .store
+            .list_accounts()?
+            .into_iter()
+            .filter(|a| a.enabled && a.auth_type == AuthType::Password)
+            .filter_map(|a| crate::carddav::dav_base_for_imap(&a.imap.host).map(|b| (a, b)))
+            .collect())
+    }
+
+    /// 写信时的通讯录窗口数据（只读本地，不连网；同步用 sync_address_books）。
+    pub fn address_book(&self) -> Result<AddressBook> {
+        let recent = self.list_contacts("")?;
+        let mut sources = vec![];
+        for (a, _) in self.address_book_accounts()? {
+            sources.push(AddressBookSource {
+                contacts: self.store.list_server_contacts(&a.id)?,
+                synced_at: self.store.get_kv(&format!("abook_sync_at:{}", a.id))?.and_then(|v| v.parse().ok()),
+                error: self.store.get_kv(&format!("abook_err:{}", a.id))?.filter(|e| !e.is_empty()),
+                account_id: a.id,
+                account_email: a.email,
+            });
+        }
+        Ok(AddressBook { recent, sources })
+    }
+
+    /// 从邮箱服务器读通讯录（CardDAV）存到本地。`force` 为 false 时 6 小时内同步过的账号跳过。
+    /// 单个账号失败不影响其他账号，失败原因记下来在通讯录窗口里显示。返回实际同步了几个账号。
+    pub async fn sync_address_books(&self, force: bool) -> Result<usize> {
+        const FRESH_MS: i64 = 6 * 3600 * 1000;
+        let mut n = 0;
+        for (a, base) in self.address_book_accounts()? {
+            let at_key = format!("abook_sync_at:{}", a.id);
+            let err_key = format!("abook_err:{}", a.id);
+            let last: i64 = self.store.get_kv(&at_key)?.and_then(|v| v.parse().ok()).unwrap_or(0);
+            if !force && now_ms() - last < FRESH_MS {
+                continue;
+            }
+            let res = match self.password(&a.id) {
+                Ok(pw) => crate::carddav::fetch_contacts(base, &a.username, &pw).await,
+                Err(e) => Err(e),
+            };
+            match res {
+                Ok(list) => {
+                    self.store.replace_server_contacts(&a.id, &list)?;
+                    self.store.set_kv(&at_key, &now_ms().to_string())?;
+                    self.store.set_kv(&err_key, "")?;
+                    tracing::info!(account = %a.email, count = list.len(), "通讯录同步完成");
+                    n += 1;
+                }
+                Err(e) => {
+                    tracing::warn!(account = %a.email, error = %e, "通讯录同步失败");
+                    self.store.set_kv(&err_key, &e.to_string())?;
+                }
+            }
+        }
+        Ok(n)
+    }
+
     pub fn get_settings(&self) -> Result<Settings> {
         self.store.get_settings()
     }

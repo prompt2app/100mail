@@ -526,6 +526,27 @@ pub struct Contact {
     pub count: i64,
 }
 
+/// 通讯录窗口里的一个来源：某个邮箱账号在服务器上的通讯录（LHZP-3542）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddressBookSource {
+    pub account_id: Id,
+    pub account_email: String,
+    pub contacts: Vec<Address>,
+    /// 上次成功同步的时间（毫秒）；从没同步过为 None
+    pub synced_at: Option<i64>,
+    /// 上次同步失败的原因（成功后清空）
+    pub error: Option<String>,
+}
+
+/// 写信时的通讯录窗口：最近联系人（本机自动记的）+ 各邮箱服务器上的通讯录。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddressBook {
+    pub recent: Vec<Contact>,
+    pub sources: Vec<AddressBookSource>,
+}
+
 /// 添加账号时的输入（不含密码，密码单独传入并只存钥匙串）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

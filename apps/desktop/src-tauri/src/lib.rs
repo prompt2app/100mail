@@ -183,6 +183,8 @@ pub fn run() {
             commands::list_outbox,
             commands::retry_send,
             commands::search_contacts,
+            commands::address_book,
+            commands::sync_address_books,
             commands::get_settings,
             commands::set_settings,
             commands::request_notification_permission,

@@ -1266,6 +1266,17 @@ function resolveProvider(email: string): ProviderPreset | null {
   return PRESETS.find((p) => p.domains.includes(domain)) ?? null;
 }
 
+// 演示用：邮箱服务器上的通讯录（LHZP-3542）
+const mockServerContacts: Address[] = [
+  { email: "chenjing@studio-partner.cn", name: "陈静" },
+  { email: "liuyang@example.org", name: "刘洋" },
+  { email: "sunli@printshop.com", name: "孙莉（印刷厂）" },
+  { email: "zhaomin@client-a.com", name: "赵敏" },
+  { email: "hr@example.com", name: "人事部" },
+  { email: "finance@example.com", name: "财务部" },
+  { email: "anna@design.co", name: "Anna Lee" },
+  { email: "noname@example.net" },
+];
 const deletedContacts = new Set<string>();
 function contactsFor(prefix: string, limit = 8): Contact[] {
   const counts = new Map<string, { name?: string; email: string; n: number }>();
@@ -1616,6 +1627,21 @@ export async function mockInvoke(cmd: string, args: Args = {}): Promise<unknown>
       return null;
     case "search_contacts":
       return contactsFor(String(args.prefix ?? ""));
+    case "address_book":
+      return {
+        recent: contactsFor("", 2000).filter((c) => !deletedContacts.has(c.email)),
+        sources: [
+          {
+            accountId: accounts[0]?.id ?? "acc-1",
+            accountEmail: accounts[0]?.email ?? "linwei@example.com",
+            contacts: mockServerContacts,
+            syncedAt: Date.now() - 3600_000,
+            error: null,
+          },
+        ],
+      };
+    case "sync_address_books":
+      return 1;
 
     // ---- 黑名单（第二轮）----
     case "set_account_enabled": {

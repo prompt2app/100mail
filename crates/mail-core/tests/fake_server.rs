@@ -199,7 +199,7 @@ async fn add_account_and_initial_sync() {
     let acc = h.engine.list_accounts().unwrap().pop().unwrap();
     assert_eq!(acc.status, AccountStatus::Ok);
     assert!(acc.last_sync_at.is_some());
-    assert_eq!(h.engine.store().schema_version().unwrap(), 4);
+    assert_eq!(h.engine.store().schema_version().unwrap(), 5);
     // 密码错误给出授权码提示
     let bad = NewAccount { email: USER.into(), display_name: String::new(), username: USER.into(), imap: h.fake.account(true), smtp: h.fake.account(false) };
     let err = h.engine.test_account(&bad, "wrong").await.unwrap_err().to_string();

@@ -41,6 +41,10 @@ vault-store = ["dep:keyring"]
 name = "probe_folders"
 required-features = ["vault-store"]
 
+[[example]]
+name = "probe_carddav"
+required-features = ["vault-store"]
+
 [dev-dependencies]
 tempfile = "3"
 

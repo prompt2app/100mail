@@ -689,6 +689,18 @@ pub async fn delete_contact(state: State<'_, AppState>, email: String) -> CmdRes
     engine(&state).delete_contact(&email).map_err(err)
 }
 
+/// 写信时的通讯录窗口：最近联系人 + 各邮箱服务器上的通讯录（只读本地）
+#[tauri::command]
+pub fn address_book(state: State<'_, AppState>) -> CmdResult<mail_core::model::AddressBook> {
+    engine(&state).address_book().map_err(err)
+}
+
+/// 从邮箱服务器同步通讯录；force=false 时 6 小时内同步过的跳过。返回同步了几个账号
+#[tauri::command]
+pub async fn sync_address_books(state: State<'_, AppState>, force: bool) -> CmdResult<usize> {
+    engine(&state).sync_address_books(force).await.map_err(err)
+}
+
 #[tauri::command]
 pub async fn search_contacts(state: State<'_, AppState>, prefix: String) -> CmdResult<Vec<Address>> {
     engine(&state).search_contacts(&prefix).map_err(err)
