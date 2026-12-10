@@ -8,6 +8,8 @@
 
 use mail_core::model::{Address, MessageSummary, NewMailEvent, NEW_MAIL_ITEMS};
 use serde::Serialize;
+#[cfg(not(target_os = "macos"))]
+use tauri::Emitter;
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 
@@ -18,6 +20,9 @@ const SNIPPET_LINE_CHARS: usize = 60;
 const SNIPPET_LINES: usize = 2;
 /// 点击系统通知后发给前端的事件名（前端据此切到邮件所在视图并打开正文）。
 const OPEN_MESSAGE_EVENT: &str = "mail://open-message";
+/// 插件通知里存放邮件定位信息的 extra 键。
+const EXTRA_ACCOUNT: &str = "accountId";
+const EXTRA_MESSAGE: &str = "messageId";
 
 /// 一条通知点击后要打开的邮件。合并通知（「另外 N 封」）没有对应的单封邮件，为 None。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,8 +206,13 @@ fn deliver(app: &AppHandle, b: &Banner) {
 }
 
 /// 插件路径。注意：插件在 macOS 上是异步发送、错误在插件内部被吞掉，这里只能确认「已交出」。
+/// 单封邮件的通知带上账号 id 和邮件 id（extra），Windows / Linux 点击后由 `install_click_handler` 取回并打开。
 fn plugin_deliver(app: &AppHandle, b: &Banner) {
-    match app.notification().builder().title(&b.title).body(b.plain_body()).show() {
+    let mut builder = app.notification().builder().title(&b.title).body(b.plain_body());
+    if let Some(t) = &b.target {
+        builder = builder.extra(EXTRA_ACCOUNT, &t.account_id).extra(EXTRA_MESSAGE, &t.message_id);
+    }
+    match builder.show() {
         Ok(()) => tracing::info!("通知已交给插件：{}", b.title),
         Err(e) => tracing::warn!("通知交给插件失败：{e}"),
     }
@@ -228,8 +238,38 @@ pub fn init(app: &AppHandle, notifications_on: bool) {
     }
 }
 
+/// Windows / Linux：注册插件的点击回调。点通知正文（tap）时显示主窗口；单封邮件的通知再让前端打开那封邮件
+/// （TB LHZP-3468：之前 Windows 上点通知只会弹出窗口，跳不到邮件）。
 #[cfg(not(target_os = "macos"))]
-pub fn init(_app: &AppHandle, _notifications_on: bool) {}
+pub fn init(app: &AppHandle, _notifications_on: bool) {
+    let handle = app.clone();
+    let res = app.notification().on_action(move |performed| {
+        if performed.action_id() != "tap" {
+            return;
+        }
+        crate::show_main(&handle);
+        match performed.notification().and_then(|n| target_from_extra(n.extra())) {
+            Some(t) => {
+                tracing::info!("系统通知被点击：已显示主窗口，请前端打开账号 {} 的邮件 {}", t.account_id, t.message_id);
+                let payload = OpenMessagePayload { account_id: t.account_id, message_id: t.message_id };
+                if let Err(e) = handle.emit(OPEN_MESSAGE_EVENT, payload) {
+                    tracing::warn!("打开邮件事件发送失败：{e}");
+                }
+            }
+            None => tracing::info!("系统通知被点击（合并通知，没有单封邮件），已显示主窗口"),
+        }
+    });
+    if let Err(e) = res {
+        tracing::warn!("注册通知点击回调失败：{e}");
+    }
+}
+
+/// 从通知的 extra 里取回要打开的邮件。
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn target_from_extra(extra: &std::collections::HashMap<String, serde_json::Value>) -> Option<OpenTarget> {
+    let get = |k: &str| extra.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+    Some(OpenTarget { account_id: get(EXTRA_ACCOUNT)?, message_id: get(EXTRA_MESSAGE)? })
+}
 
 /// 设置里打开「新邮件通知」时调用：返回是否可以发送通知。
 /// macOS 打包后向系统请求授权；其它情况桌面端不需要授权，直接返回 true。
@@ -506,6 +546,19 @@ mod tests {
             target: None,
         };
         assert_eq!(merged.plain_body(), "另外 2 封新邮件");
+    }
+
+    #[test]
+    fn click_target_round_trips_through_extra() {
+        let mut extra = std::collections::HashMap::new();
+        extra.insert(EXTRA_ACCOUNT.to_string(), serde_json::json!("acc-1"));
+        extra.insert(EXTRA_MESSAGE.to_string(), serde_json::json!("msg-9"));
+        assert_eq!(
+            target_from_extra(&extra),
+            Some(OpenTarget { account_id: "acc-1".into(), message_id: "msg-9".into() })
+        );
+        extra.remove(EXTRA_MESSAGE);
+        assert_eq!(target_from_extra(&extra), None, "合并通知没有单封邮件");
     }
 
     #[test]

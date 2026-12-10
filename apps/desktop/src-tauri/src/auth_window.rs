@@ -15,6 +15,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use serde_json::json;
+use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 pub const AUTH_LABEL: &str = "auth-window";
@@ -50,7 +51,15 @@ pub const PROVIDERS: &[AuthProvider] = &[
         login_url: "https://mail.qq.com/",
         hosts: &["mail.qq.com", "wx.mail.qq.com"],
         // 登录页（扫码 / 账号登录）跳转的 QQ 官方主机，待在真实登录流程中核对
-        login_hosts: &["xui.ptlogin2.qq.com", "ssl.ptlogin2.qq.com"],
+        // 设置里「账号与安全」等带 ↗ 的入口会新开页面去 QQ 账号 / 安全中心（TB LHZP-3471），只放行导航
+        login_hosts: &[
+            "xui.ptlogin2.qq.com",
+            "ssl.ptlogin2.qq.com",
+            "graph.qq.com",
+            "accounts.qq.com",
+            "aq.qq.com",
+            "id.qq.com",
+        ],
         manual_zh: "请点左下角 设置 → 账号与安全 → 安全设置，开启 IMAP/SMTP 服务",
         manual_en: "Click Settings at the bottom left → Account & security → Security, then enable IMAP/SMTP",
     },
@@ -152,6 +161,25 @@ pub fn open(app: &AppHandle, provider_id: &str, lang: &str) -> Result<(), String
         .center()
         .initialization_script(&script)
         .on_navigation(move |u| navigation_allowed(p, u))
+        // 页面要新开窗口（target=_blank / window.open，比如 QQ 邮箱设置里的「账号与安全」）时，
+        // 不另开窗口，改为在授权窗口里接着打开；仍受上面的导航白名单约束（TB LHZP-3471）。
+        .on_new_window({
+            let app = app.clone();
+            move |u, _features| {
+                if navigation_allowed(p, &u) {
+                    let app = app.clone();
+                    // 回调在 WebView 线程上，换到异步线程再导航，避免 Windows 上 WebView2 重入
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(w) = app.get_webview_window(AUTH_LABEL) {
+                            let _ = w.navigate(u);
+                        }
+                    });
+                } else {
+                    tracing::info!("授权窗口拦截了新窗口：{}", u.host_str().unwrap_or(""));
+                }
+                NewWindowResponse::Deny
+            }
+        })
         .build()
         .map_err(|e| format!("无法打开登录窗口：{e}"))?;
     let app2 = app.clone();
@@ -234,6 +262,11 @@ mod tests {
         assert!(nav("https://mail.qq.com/"));
         assert!(!nav("https://phish.example.com/"));
         assert!(!nav("http://mail.qq.com/"));
+        assert!(nav("https://aq.qq.com/v2/uv_aq/html/reset_pwd/pc_reset_pwd_input_account.html"));
+        assert!(nav("https://accounts.qq.com/"));
+        assert!(!nav("https://evil.aq.qq.com/"));
+        // 安全中心只能导航，不能回传授权码
+        assert!(!url_allowed(qq, &Url::parse("https://aq.qq.com/").unwrap()));
     }
 
     #[test]

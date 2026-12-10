@@ -13,7 +13,10 @@
   var currentStep = 0;
 
   function ensureBar() {
-    if (document.getElementById("__100mail_guide")) return;
+    if (document.getElementById("__100mail_guide")) {
+      reserveTop(); // 单页应用换 <head> 后样式可能丢，每秒补一次
+      return;
+    }
     var host = document.createElement("div");
     host.id = "__100mail_guide";
     host.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:2147483647;height:44px;";
@@ -46,8 +49,22 @@
       tryJumpToSettings(true);
     });
     document.documentElement.appendChild(host);
-    if (document.body) document.body.style.marginTop = "44px";
+    reserveTop();
     renderSteps();
+  }
+
+  // 给引导条让出顶部 44px：邮箱页面自己的顶栏多是 position:fixed，只加 body 外边距挡不住（TB LHZP-3471，
+  // 账户头像被盖住）。让 body 成为 fixed 元素的包含块（transform）并整体下移 44px、高度减 44px，
+  // 页面里的固定顶栏、弹窗都落在引导条下面；引导条挂在 <html> 上，不受影响。
+  function reserveTop() {
+    if (document.getElementById("__100mail_guide_css")) return;
+    var st = document.createElement("style");
+    st.id = "__100mail_guide_css";
+    st.textContent =
+      "html{height:100% !important;overflow:hidden !important}" +
+      "body{transform:translateZ(0) !important;margin-top:44px !important;" +
+      "height:calc(100% - 44px) !important;min-height:0 !important;overflow:auto !important;box-sizing:border-box !important}";
+    (document.head || document.documentElement).appendChild(st);
   }
 
   function setMsg(text, showGo) {
