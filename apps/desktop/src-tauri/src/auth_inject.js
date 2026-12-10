@@ -11,6 +11,16 @@
   var sent = false;
   var autoJumped = false;
   var currentStep = 0;
+  // Windows（WebView2）上注入脚本也会跑进页面里嵌的 iframe（QQ 登录框就是 iframe，里面还嵌一层），
+  // 引导条会重复出现好几条（TB LHZP-3556）。只在最外层页面画引导条、自动跳设置；
+  // iframe 里只做一件事：识别授权码（设置页可能放在 iframe 里）。跨域时访问 top 会抛错，按 iframe 处理。
+  var IS_TOP = (function () {
+    try {
+      return window.top === window.self;
+    } catch (e) {
+      return false;
+    }
+  })();
 
   function ensureBar() {
     if (document.getElementById("__100mail_guide")) {
@@ -164,6 +174,13 @@
   }
 
   function start() {
+    if (!IS_TOP) {
+      setInterval(function () {
+        var code = findCode();
+        if (code) sendCode(code);
+      }, 1000);
+      return;
+    }
     ensureBar();
     tick();
     setInterval(tick, 1000);
