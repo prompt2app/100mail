@@ -50,6 +50,8 @@ permissions = [
   "allow-oauth-start",
   "allow-oauth-cancel",
   "allow-read-clipboard-auth-code",
+  "allow-clipboard-file-paths",
+  "allow-save-pasted-file",
   "allow-open-auth-window",
   "allow-close-auth-window",
   "allow-test-account-steps",

@@ -238,6 +238,25 @@ export async function pickFiles(): Promise<PickedFile[]> {
   return paths.map((path) => ({ path, filename: basename(path), size: 0 }));
 }
 
+/**
+ * 编辑器里粘贴了文件：转成附件。
+ * 先读系统剪贴板里的真实路径（访达里复制的文件，全部当附件，`native` 为 true）；
+ * 拿不到路径时（截图、Windows 等）：图片留给调用方插进正文，其余文件把内容存到数据目录再当附件。
+ */
+export async function pastedAttachments(files: File[]): Promise<{ picked: PickedFile[]; native: boolean }> {
+  const rest = files.filter((f) => !f.type.startsWith("image/"));
+  if (!isTauri()) return { picked: rest.map((f) => ({ path: `mock://${f.name}`, filename: f.name, size: f.size })), native: false };
+  const paths = await invoke<string[]>("clipboard_file_paths");
+  if (paths.length) return { picked: paths.map((path) => ({ path, filename: basename(path), size: 0 })), native: true };
+  const picked: PickedFile[] = [];
+  for (const f of rest) {
+    const data = new Uint8Array(await f.arrayBuffer());
+    const path = await invoke<string>("save_pasted_file", data, { headers: { "x-filename": encodeURIComponent(f.name || "file") } });
+    picked.push({ path, filename: basename(path), size: f.size });
+  }
+  return { picked, native: false };
+}
+
 /** 选择另存位置 */
 export async function pickSavePath(filename: string): Promise<string | null> {
   if (!isTauri()) return `/mock/下载/${filename}`;

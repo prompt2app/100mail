@@ -580,6 +580,57 @@ pub async fn open_attachment(app: AppHandle, state: State<'_, AppState>, message
     app.opener().open_path(dest.to_string_lossy(), None::<&str>).map_err(err)
 }
 
+/// 粘贴的文件（访达/资源管理器里复制的文件）：读系统剪贴板里的文件路径，作为附件。
+/// 只返回确实存在的普通文件；剪贴板里不是文件（截图、文字）时返回空。
+#[tauri::command]
+pub fn clipboard_file_paths() -> CmdResult<Vec<String>> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL};
+        let pb = NSPasteboard::generalPasteboard();
+        let mut out = Vec::new();
+        if let Some(items) = pb.pasteboardItems() {
+            for item in items.iter() {
+                let Some(s) = item.stringForType(unsafe { NSPasteboardTypeFileURL }) else { continue };
+                let Ok(u) = url::Url::parse(&s.to_string()) else { continue };
+                let Ok(path) = u.to_file_path() else { continue };
+                if path.is_file() {
+                    out.push(path.to_string_lossy().into_owned());
+                }
+            }
+        }
+        Ok(out)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(Vec::new())
+    }
+}
+
+/// 拿不到真实路径时（Windows 等）：把粘贴进来的文件内容存到数据目录的 pasted/ 下，返回路径作为附件。
+/// 放数据目录而不是临时目录：草稿里记的是路径，重启后还要能发。
+#[tauri::command]
+pub fn save_pasted_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> CmdResult<String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("粘贴的文件内容无效".into());
+    };
+    // 文件名放在请求头里，前端用 encodeURIComponent 编码过
+    let raw_name = request.headers().get("x-filename").and_then(|v| v.to_str().ok()).unwrap_or("file");
+    let filename = url::form_urlencoded::parse(format!("n={raw_name}").as_bytes())
+        .next()
+        .map(|(_, v)| v.into_owned())
+        .unwrap_or_else(|| "file".into());
+    let name = mail_core::mime::safe_attachment_name(&filename, 0);
+    let dir = data_dir(&app)?.join("pasted").join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let dest = dir.join(&name);
+    if dest.parent() != Some(dir.as_path()) {
+        return Err("文件名无效".into());
+    }
+    std::fs::write(&dest, data).map_err(err)?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
 // ---------- 草稿与发送 ----------
 
 #[tauri::command]

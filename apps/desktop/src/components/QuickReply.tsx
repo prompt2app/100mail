@@ -2,6 +2,7 @@
 // 小窗的打开/关闭/发送由 App 统一处理（复用 sendDraft、saveDraft、setCompose）；这里只管输入与显示。
 // 小窗的最新内容通过 handle 句柄交给 App，App 在关闭、发送、弹出、切换会话时读取快照。
 import { useEffect, useRef, useState, type KeyboardEvent, type MutableRefObject } from "react";
+import { signatureHtml } from "../signature";
 import type { Account, Address, Attachment, Draft, Id } from "../types";
 import { useT, useToast } from "../context";
 import { pickFiles } from "../api";
@@ -197,11 +198,12 @@ export function QuickReply({ seed, accounts, handle, onClose, onSend, onPopOut, 
     setQ((s) => {
       if (!acc) return { ...s, base: { ...s.base, accountId: id } };
       let tail = s.tail;
-      if (s.sig !== undefined && s.sig !== acc.signature) {
+      const newSig = signatureHtml(acc.signature);
+      if (s.sig !== undefined && s.sig !== newSig) {
         const oldBlock = `<div class="signature">${s.sig}</div>`;
-        tail = tail.replace(oldBlock, () => `<div class="signature">${acc.signature}</div>`);
+        tail = tail.replace(oldBlock, () => `<div class="signature">${newSig}</div>`);
       }
-      return { ...s, base: { ...s.base, accountId: id }, sig: s.sig === undefined ? undefined : acc.signature, tail };
+      return { ...s, base: { ...s.base, accountId: id }, sig: s.sig === undefined ? undefined : newSig, tail };
     });
   };
 
@@ -268,6 +270,8 @@ export function QuickReply({ seed, accounts, handle, onClose, onSend, onPopOut, 
           plainText: true,
           onTooBig: (name) => toast.push(t("pasteImageTooBig", { name }), "error"),
           onChange: syncBody,
+          onAttach: (picked) => setQ((s) => ({ ...s, base: { ...s.base, attachments: [...s.base.attachments, ...picked] } })),
+          onError: (msg) => toast.push(msg, "error"),
         })
       }
     />

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { signatureHtml } from "../signature";
 import type { Account, Address, Attachment, Draft, Id } from "../types";
 import { useT } from "../context";
 import { isTauri, onFileDrop, pickFiles, saveDraft, searchContacts, type PickedFile } from "../api";
@@ -68,7 +69,7 @@ export function Compose(props: Props) {
   useEffect(() => {
     const ed = editorRef.current;
     if (!ed) return;
-    const sig = account?.signature ?? "";
+    const sig = signatureHtml(account?.signature ?? "");
     const body = safeHtml(initial.bodyHtml || "<p><br></p>");
     if (initial.mode === "draft" || initial.prebuilt) {
       // 草稿/撤回的邮件：签名已在正文中，原样恢复
@@ -93,7 +94,7 @@ export function Compose(props: Props) {
     setAccountId(id);
     const acc = accounts.find((a) => a.id === id);
     const sig = editorRef.current?.querySelector<HTMLElement>(".signature");
-    if (sig && acc) sig.innerHTML = acc.signature;
+    if (sig && acc) sig.innerHTML = signatureHtml(acc.signature);
   };
 
   const buildDraft = (): Draft => {
@@ -392,8 +393,15 @@ export function Compose(props: Props) {
             aria-multiline="true"
             aria-label={t("bodyPlaceholder")}
             data-placeholder={t("bodyPlaceholder")}
-            // 粘贴截图 / 图片：插在光标处，发送时转成内嵌图片；其他内容照常粘贴（保留格式）
-            onPaste={(e) => handleEditorPaste(e, { plainText: false, onTooBig: (name) => props.onError(t("pasteImageTooBig", { name })) })}
+            // 粘贴截图 / 图片：插在光标处，发送时转成内嵌图片；粘贴复制的文件：加到底部附件；其他内容照常粘贴（保留格式）
+            onPaste={(e) =>
+              handleEditorPaste(e, {
+                plainText: false,
+                onTooBig: (name) => props.onError(t("pasteImageTooBig", { name })),
+                onAttach: (picked) => setAttachments((list) => [...list, ...picked]),
+                onError: props.onError,
+              })
+            }
           />
         </div>
 

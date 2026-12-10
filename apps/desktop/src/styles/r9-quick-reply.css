@@ -528,3 +528,11 @@
   margin: 6px 0;
   border-radius: 6px;
 }
+
+/* 回复里引用的原邮件、全屏时的标题：允许选中复制（body 默认 user-select: none） */
+.qr-quoted,
+.qr-full-title {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}

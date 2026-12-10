@@ -162,6 +162,8 @@ pub fn run() {
             commands::oauth_start,
             commands::oauth_cancel,
             commands::read_clipboard_auth_code,
+            commands::clipboard_file_paths,
+            commands::save_pasted_file,
             auth_window::open_auth_window,
             auth_window::close_auth_window,
             auth_window::submit_auth_code,

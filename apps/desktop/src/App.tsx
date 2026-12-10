@@ -1,4 +1,5 @@
 import { actionForKey } from "./keymap";
+import { signatureHtml } from "./signature";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import * as api from "./api";
 import type {
@@ -1043,7 +1044,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
       kind === "reply-all"
         ? [...m.to, ...m.cc].filter((a) => !mine.includes(a.email.toLowerCase()) && !reply.some((r) => sameAddress(r, a)))
         : [];
-    const sig = accounts.find((a) => a.id === m.accountId)?.signature ?? "";
+    const sig = signatureHtml(accounts.find((a) => a.id === m.accountId)?.signature ?? "");
     return {
       kind,
       threadId: m.threadId,

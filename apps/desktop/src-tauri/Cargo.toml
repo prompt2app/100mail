@@ -33,6 +33,7 @@ chrono = "0.4"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1", features = ["v4"] }
+url = "2"
 
 # Windows：再次打开百邮时把已在运行的窗口叫出来（而不是开第二个）；读系统语言
 [target.'cfg(windows)'.dependencies]
@@ -43,6 +44,6 @@ sys-locale = "0.3"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["block2", "NSApplication", "NSAttributedString", "NSDockTile", "NSEvent", "NSResponder", "NSWindow"] }
+objc2-app-kit = { version = "0.3", features = ["block2", "NSApplication", "NSAttributedString", "NSDockTile", "NSEvent", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSWindow"] }
 objc2-foundation = { version = "0.3", features = ["NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSError", "NSObject", "NSString"] }
 objc2-user-notifications = { version = "0.3", features = ["block2", "UNError", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }

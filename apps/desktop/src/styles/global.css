@@ -1446,6 +1446,14 @@ kbd {
   min-width: 0;
 }
 
+/* 发件人姓名、邮箱和展开的抄送/密送/回复至/发件人详情允许选中复制（body 默认 user-select: none） */
+.card-from,
+.card-details {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
 .from-name {
   font-weight: 650;
   font-size: var(--fs-sm);

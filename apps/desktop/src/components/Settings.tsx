@@ -1,4 +1,5 @@
 import { KEY_ACTIONS, KEYMAP_EVENT, isCustom, keyLabel, keysFor, resetAll, resetKey, setKey, type KeyAction } from "../keymap";
+import { plainToSignature, signatureToPlain } from "../signature";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Account, Settings } from "../types";
 import { useT } from "../context";
@@ -183,14 +184,14 @@ function AccountEditor({ account, onSaved, onError, onCancel }: { account: Accou
   const [name, setName] = useState(account.displayName);
   const [color, setColor] = useState(account.color);
   const [password, setPassword] = useState("");
-  const [sig, setSig] = useState(htmlToPlain(account.signature));
+  const [sig, setSig] = useState(signatureToPlain(account.signature));
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
     setSaving(true);
     try {
       await updateAccount(
-        { ...account, displayName: name.trim() || account.displayName, color, signature: plainToHtml(sig) },
+        { ...account, displayName: name.trim() || account.displayName, color, signature: plainToSignature(sig) },
         password ? password : undefined,
       );
       onSaved();
@@ -227,7 +228,8 @@ function AccountEditor({ account, onSaved, onError, onCancel }: { account: Accou
       </label>
       <label className="form-row top">
         <span>{t("accountSignature")}</span>
-        <textarea rows={3} value={sig} onChange={(e) => setSig(e.target.value)} />
+        {/* 签名多长就显示多高（3~16 行），不用在小框里来回滚 */}
+        <textarea rows={Math.min(16, Math.max(3, sig.split("\n").length + 1))} value={sig} onChange={(e) => setSig(e.target.value)} />
       </label>
       <div className="form-actions">
         <button className="btn small" onClick={onCancel} disabled={saving}>
@@ -239,17 +241,6 @@ function AccountEditor({ account, onSaved, onError, onCancel }: { account: Accou
       </div>
     </div>
   );
-}
-
-function htmlToPlain(html: string) {
-  return html.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").trim();
-}
-
-function plainToHtml(text: string) {
-  return text
-    .split(/\n/)
-    .map((l) => `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`)
-    .join("");
 }
 
 function GeneralTab({ settings, onChange }: { settings: Settings; onChange: (s: Settings) => void }) {

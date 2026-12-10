@@ -174,3 +174,58 @@
 .compose .popover.suggest.below-ime {
   top: calc(100% + 76px);
 }
+
+/* ---------- 写信表单的字段标签（发件账号 / 收件人 / 主题）：统一行高、字号、对齐 ---------- */
+.compose .field-row {
+  min-height: 42px;
+  gap: 12px;
+}
+/* 标签和内容同一行高，文字基线对齐；字号比内容小一号，颜色次要但不发虚 */
+.compose .field-label {
+  width: 60px;
+  font-size: var(--fs-sm);
+  line-height: 28px;
+  color: var(--text-2);
+}
+.compose .field-row.recipients {
+  align-items: flex-start;
+  padding: 7px 0;
+}
+.compose .recipients .field-label {
+  padding-top: 0;
+}
+.compose .account-select,
+.compose .chip-input,
+.compose .subject-input {
+  height: 28px;
+  font-size: var(--fs-base);
+  font-weight: 400;
+}
+.compose .subject-input::placeholder,
+.compose .chip-input::placeholder {
+  color: var(--faint);
+  font-weight: 400;
+}
+/* 「抄送/密送」：灰色小字，悬停才变蓝，不和收件人抢眼 */
+.compose .recipients .link-btn {
+  margin-top: 0;
+  height: 28px;
+  line-height: 28px;
+  font-size: var(--fs-xs);
+  color: var(--faint);
+}
+.compose .recipients .link-btn:hover {
+  color: var(--accent);
+}
+
+/* 排过版的签名（signature.ts，行内样式是给收件方的浅色配色）：深色界面里编辑时换成深色配色，发出去的邮件不受影响 */
+:root[data-theme="dark"] [data-p2a-sig] {
+  color: var(--text-2) !important;
+  border-top-color: var(--line) !important;
+}
+:root[data-theme="dark"] [data-p2a-sig] > div:first-child {
+  color: var(--text) !important;
+}
+:root[data-theme="dark"] [data-p2a-sig] a {
+  color: #6cb4ff !important;
+}
