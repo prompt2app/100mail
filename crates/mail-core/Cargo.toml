@@ -1,6 +1,6 @@
 [package]
 name = "mail-core"
-version = "0.1.22"
+version = "0.1.23"
 description = "100mail (百邮) mail engine: IMAP/SMTP, MIME, SQLite storage and sync, no Tauri dependency"
 edition = "2021"
 license = "AGPL-3.0-only"
