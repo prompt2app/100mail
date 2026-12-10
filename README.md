@@ -163,8 +163,6 @@ cd apps/desktop && pnpm tauri dev
 # 打包 .app
 cd apps/desktop && pnpm tauri build --bundles app
 
-# 打发布用的 Mac 安装包（公司签名 + 苹果公证）：见 ~/Code/gitcode-prompt2app/docs/Mac安装包打包签名发布.md
-
 # 打包 Windows 安装包：在 Windows 上直接 pnpm tauri build；
 # 在 macOS 上交叉打包（需要 cargo-xwin、makensis 和 x86_64-pc-windows-msvc 目标）
 cd apps/desktop && ./scripts/build-windows.sh
