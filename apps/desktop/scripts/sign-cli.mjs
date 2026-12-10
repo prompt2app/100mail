@@ -1,7 +1,6 @@
-// Mac 打包前给附带的命令行工具 bin/100mail 签名（beforeBuildCommand 里 cargo build 之后执行）。
-// Tauri 只签主程序和 externalBin，不签 bundle.resources 里的文件；不签的话苹果公证会拒
-// （"The binary is not signed with a valid Developer ID certificate"）。
-// 只在 macOS 且设了 APPLE_SIGNING_IDENTITY（公司证书）时生效；ad-hoc（"-"）和其他系统直接跳过。
+// Mac 打包时给附带的命令行工具 bin/100mail 签名（beforeBuildCommand 里 cargo build 之后执行）。
+// Tauri 只签主程序和 externalBin，不签 bundle.resources 里的文件，这里用同一个签名身份补签。
+// 只在 macOS 且设了 APPLE_SIGNING_IDENTITY 时生效；没设或是 ad-hoc（"-"）、其他系统直接跳过。
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
