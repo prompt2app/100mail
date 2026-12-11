@@ -466,6 +466,24 @@ async fn threads_merge_replies_and_search_chinese() {
     assert!(thread[0].html.as_deref().unwrap_or("").contains("起始"));
 }
 
+/// 两个字的搜索词也要搜正文（LHZP-3564）：QQ 邮箱搜索「分栏」能找到升级日志，
+/// 百邮以前只查标题和前 120 字摘要，正文里的词搜不到。
+#[tokio::test(flavor = "multi_thread")]
+async fn two_char_search_matches_body_after_download() {
+    let h = setup().await;
+    // 正文开头 180 多字与「分栏」无关，确保摘要（前 120 字）里没有它
+    let body = format!("{}本次更新新增分栏功能：支持行分栏、列分栏和组内分栏。", "这是一封系统通知邮件，请勿直接回复。".repeat(10));
+    h.fake.add("INBOX", &msg_raw("升级日志", "a@example.com", "Message-ID: <b1@x>\r\n", &body), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    // 正文还没下载：只按标题和摘要查，搜不到
+    let q = || ListQuery { search: Some("分栏".into()), ..inbox_query(false) };
+    assert_eq!(h.engine.list_messages(&q()).unwrap().total, 0);
+    // 打开邮件后正文进 FTS，能按正文搜到
+    let id = inbox_ids(&h)[0].id.clone();
+    h.engine.get_message(&id).await.unwrap();
+    assert_eq!(h.engine.list_messages(&q()).unwrap().total, 1);
+}
+
 /// 列表行的会话封数只算当前视图：废纸篓、草稿箱里的同会话邮件不能算进收件箱的「N 封」。
 #[tokio::test(flavor = "multi_thread")]
 async fn thread_count_ignores_messages_outside_the_view() {
