@@ -40,9 +40,6 @@ pub const REPO_URL: &str = "https://github.com/prompt2app/100mail";
 pub fn readme_url() -> String {
     format!("{REPO_URL}#readme")
 }
-pub fn issues_url() -> String {
-    format!("{REPO_URL}/issues")
-}
 
 /// 点击后发 `menu://<id>` 事件给前端的自定义菜单项 id（与 src/menu.ts 的 MENU_IDS 一致，测试里断言）。
 pub const ACTION_IDS: &[&str] = &[
@@ -422,10 +419,9 @@ pub fn build(app: &AppHandle<Wry>, s: &Settings, has_message: bool) -> tauri::Re
     // 帮助
     let shortcuts = item("shortcuts", "help.shortcuts", true, None)?;
     let help = item("help", "help.help", true, None)?;
-    // 「反馈问题…」：弹出 feedback-sdk 窗口（前端处理）；下面的「反馈问题」跳转 GitHub Issues
+    // 「反馈问题…」：弹出 feedback-sdk 窗口（前端处理），发到 prompt2app.cn 后台
     let feedback_sdk = item("feedback-sdk", "help.feedback-sdk", true, None)?;
-    let feedback = item("feedback", "help.feedback", true, None)?;
-    let help_menu = Submenu::with_items(app, tx("help.name"), true, &[&shortcuts, &help, &sep, &feedback_sdk, &feedback])?;
+    let help_menu = Submenu::with_items(app, tx("help.name"), true, &[&shortcuts, &help, &sep, &feedback_sdk])?;
     #[cfg(target_os = "macos")]
     help_menu.set_as_help_menu_for_nsapp()?;
 
@@ -623,7 +619,6 @@ pub fn on_event(app: &AppHandle<Wry>, id: &str) {
             let _ = app.emit("update://check", ());
         }
         "help" => open_url(app, &readme_url()),
-        "feedback" => open_url(app, &issues_url()),
         "diagnostics" => copy_diagnostics(app),
         _ if ACTION_IDS.contains(&id) => {
             let _ = app.emit(&format!("menu://{id}"), ());
@@ -708,7 +703,7 @@ mod tests {
         let back: BTreeSet<String> = ACTION_IDS.iter().map(|s| s.to_string()).collect();
         assert_eq!(front, back, "menu.ts 的 MENU_IDS 必须与 menu.rs 的 ACTION_IDS 一致");
         // 后端原生处理的项不发事件，也不该出现在前端 MENU_IDS 里
-        for id in ["check-update", "diagnostics", "help", "feedback"] {
+        for id in ["check-update", "diagnostics", "help"] {
             assert!(!ACTION_IDS.contains(&id), "{id} 是原生项，不应进 ACTION_IDS");
         }
     }
