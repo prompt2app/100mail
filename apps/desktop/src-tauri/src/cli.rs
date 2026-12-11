@@ -120,7 +120,7 @@ pub async fn get_cli_status(app: AppHandle) -> CmdResult<CliStatus> {
 /// Windows：复制到 WindowsApps（已有的 100mail.exe 直接覆盖为新版本）。
 #[tauri::command]
 pub async fn install_cli(app: AppHandle) -> CmdResult<CliStatus> {
-    let bin = bundled_binary(&app).ok_or_else(|| "这个版本里没有带命令行工具，请使用正式打包的百邮".to_string())?;
+    let bin = bundled_binary(&app).ok_or_else(|| "这个版本里没有带命令行工具，请使用正式打包的 100mail".to_string())?;
     let link = link_path()?;
     if let Some(dir) = link.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("创建 {} 失败：{e}", dir.display()))?;
@@ -135,7 +135,7 @@ pub async fn install_cli(app: AppHandle) -> CmdResult<CliStatus> {
             Ok(meta) if meta.file_type().is_symlink() => {
                 std::fs::remove_file(&link).map_err(|e| format!("替换旧链接失败：{e}"))?;
             }
-            Ok(_) => return Err(format!("{} 已经存在，而且不是百邮的链接。请先把它删除后再安装", link.display())),
+            Ok(_) => return Err(format!("{} 已经存在，而且不是 100mail 的链接。请先把它删除后再安装", link.display())),
             Err(_) => {}
         }
         std::os::unix::fs::symlink(&bin, &link).map_err(|e| format!("创建链接失败：{e}"))?;

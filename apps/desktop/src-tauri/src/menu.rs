@@ -684,7 +684,7 @@ mod tests {
 
     #[test]
     fn text_falls_back_to_english_then_key() {
-        assert_eq!(text("zh", "app.quit"), "退出百邮");
+        assert_eq!(text("zh", "app.quit"), "退出 100mail 百邮");
         assert_eq!(text("en", "app.quit"), "Quit 100mail");
         assert_eq!(text("zh", "no.such.key"), "no.such.key");
         assert_eq!(text("en", "no.such.key"), "no.such.key");

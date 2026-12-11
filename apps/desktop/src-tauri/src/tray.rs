@@ -63,7 +63,7 @@ pub fn install(app: &AppHandle<Wry>, s: &Settings) {
         return;
     }
     let mut b = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("百邮 100mail")
+        .tooltip("100mail 百邮")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| on_menu(app, e.id().as_ref()))

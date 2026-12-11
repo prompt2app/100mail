@@ -157,7 +157,7 @@ pub fn notify_new_mail(app: &AppHandle, ev: &NewMailEvent) {
 /// 自测用：发一条测试横幅。
 pub fn test_banner(app: &AppHandle) {
     let b = Banner {
-        title: "百邮 测试".into(),
+        title: "100mail 百邮 测试".into(),
         subtitle: "这是一条测试通知".into(),
         body: "如果你看到它，说明系统通知正常。".into(),
         target: None,
@@ -449,7 +449,7 @@ mod mac {
                 tracing::info!("系统通知已交给通知中心");
             } else {
                 let desc = unsafe { &*err }.localizedDescription().to_string();
-                tracing::warn!("系统通知投递失败（若是未授权，请到 系统设置 > 通知 打开百邮）：{desc}");
+                tracing::warn!("系统通知投递失败（若是未授权，请到 系统设置 > 通知 打开 100mail）：{desc}");
             }
         });
         UNUserNotificationCenter::currentNotificationCenter()
