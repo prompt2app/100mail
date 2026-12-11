@@ -76,6 +76,7 @@
   "help.shortcuts": "キーボードショートカット",
   "help.help": "100mail ヘルプ",
   "help.feedback": "問題を報告",
+  "help.feedback-sdk": "フィードバックを送る…",
   "diag.title": "100mail 診断情報",
   "diag.version": "バージョン",
   "diag.system": "システム",

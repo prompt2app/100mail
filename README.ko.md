@@ -137,7 +137,7 @@ Tencent Exmail, Alibaba Exmail, Sina, Outlook, iCloud, Yahoo, Foxmail 등 다른
 ## 개인정보 보호
 
 - 모든 메일 데이터는 이 컴퓨터에만 저장됩니다. macOS에서는 `~/Library/Application Support/com.prompt2app.100mail/`, Windows에서는 `%APPDATA%\com.prompt2app.100mail\`입니다(데이터베이스 `mail.db`, 첨부 파일 캐시 `attachments/`).
-- 100mail에는 통계, 광고, 제3자 전송 기능이 없습니다. 앱은 사용자가 추가한 메일 서버에만 직접 연결합니다.
+- 100mail에는 통계, 광고, 제3자 전송 기능이 없습니다. 앱은 사용자가 추가한 메일 서버에만 직접 연결합니다. '피드백 보내기'에 입력한 내용은 보내기를 누를 때만 prompt2app.cn으로 전송됩니다.
 - 인증 코드는 macOS 키체인 / Windows 자격 증명 관리자(서비스 이름 `com.prompt2app.100mail`)에만 저장되며, 데이터베이스나 로그에는 기록되지 않습니다.
 - 계정을 삭제하면 해당 계정의 로컬 데이터와 시스템 키체인에 저장된 인증 코드도 함께 삭제됩니다.
 

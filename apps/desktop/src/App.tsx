@@ -29,6 +29,7 @@ import { Reader, type ReaderActions } from "./components/Reader";
 import { Compose, type ComposeInitial } from "./components/Compose";
 import { SnoozeMenu } from "./components/Snooze";
 import { SettingsPanel } from "./components/Settings";
+import { openFeedback } from "./feedback";
 import { AddAccount } from "./components/AddAccount";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { MENU_IDS, onMenu, setMenuState, type MenuHandlers } from "./menu";
@@ -1751,6 +1752,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     "zoom-reset": () => stepScale(0),
     "toggle-sidebar": () => setSidebarHidden(!layout.sbHidden),
     shortcuts: () => setShortcutsOpen(true),
+    "feedback-sdk": () => void openFeedback(settings),
     accounts: () => setSettingsOpen(true),
     "command-palette": () => window.dispatchEvent(new Event(PALETTE_EVENT)),
     print: () => readerCmd("print"),

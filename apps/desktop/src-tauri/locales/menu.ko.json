@@ -76,6 +76,7 @@
   "help.shortcuts": "키보드 단축키",
   "help.help": "100mail 도움말",
   "help.feedback": "문제 신고",
+  "help.feedback-sdk": "피드백 보내기…",
   "diag.title": "100mail 진단 정보",
   "diag.version": "버전",
   "diag.system": "시스템",

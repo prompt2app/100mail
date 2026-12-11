@@ -139,7 +139,7 @@
 ## 隐私
 
 - 所有邮件数据只保存在本机：macOS 为 `~/Library/Application Support/com.prompt2app.100mail/`，Windows 为 `%APPDATA%\com.prompt2app.100mail\`（数据库 `mail.db`，附件缓存 `attachments/`）。
-- 百邮不包含任何统计、广告或第三方上报。应用只直接连接你添加的邮箱服务器。
+- 百邮不包含任何统计、广告或第三方上报。应用只直接连接你添加的邮箱服务器；只有点「反馈问题」并提交时，才会把你填写的内容发送到 prompt2app.cn。
 - 授权码只保存在 macOS 钥匙串 / Windows 凭据管理器中（服务名 `com.prompt2app.100mail`），不写入数据库，也不写入日志。
 - 删除账号会同时删除本地数据和系统密钥库中的授权码。
 

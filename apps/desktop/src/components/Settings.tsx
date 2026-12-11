@@ -9,6 +9,7 @@ import { Icon } from "./Icon";
 import { BlocklistTab } from "./BlocklistTab";
 import { RulesTab } from "./RulesTab";
 import { AgentsTab } from "./AgentsTab";
+import { openFeedback } from "../feedback";
 import { IS_WIN, keyCap } from "../platform";
 import { LANG_OPTIONS } from "../i18n";
 
@@ -315,6 +316,9 @@ function GeneralTab({ settings, onChange }: { settings: Settings; onChange: (s: 
       </Row>
       <Row label={t("autoCheckUpdateLabel")} hint={t("autoCheckUpdateHint")}>
         <Toggle on={settings.autoCheckUpdate !== false} onChange={(v) => set("autoCheckUpdate", v)} />
+      </Row>
+      <Row label={t("feedbackLabel")} hint={t("feedbackHint")}>
+        <button className="btn small" onClick={() => void openFeedback(settings)}>{t("feedbackButton")}</button>
       </Row>
       {!IS_WIN && (
         <Row label={t("hideDockIconLabel")} hint={t("hideDockIconHint")}>

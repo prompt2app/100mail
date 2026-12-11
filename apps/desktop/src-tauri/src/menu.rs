@@ -87,6 +87,7 @@ pub const ACTION_IDS: &[&str] = &[
     "mark-spam",
     "move-to",
     "shortcuts",
+    "feedback-sdk",
 ];
 
 // ---------- 文案 ----------
@@ -421,8 +422,10 @@ pub fn build(app: &AppHandle<Wry>, s: &Settings, has_message: bool) -> tauri::Re
     // 帮助
     let shortcuts = item("shortcuts", "help.shortcuts", true, None)?;
     let help = item("help", "help.help", true, None)?;
+    // 「反馈问题…」：弹出 feedback-sdk 窗口（前端处理）；下面的「反馈问题」跳转 GitHub Issues
+    let feedback_sdk = item("feedback-sdk", "help.feedback-sdk", true, None)?;
     let feedback = item("feedback", "help.feedback", true, None)?;
-    let help_menu = Submenu::with_items(app, tx("help.name"), true, &[&shortcuts, &help, &feedback])?;
+    let help_menu = Submenu::with_items(app, tx("help.name"), true, &[&shortcuts, &help, &sep, &feedback_sdk, &feedback])?;
     #[cfg(target_os = "macos")]
     help_menu.set_as_help_menu_for_nsapp()?;
 

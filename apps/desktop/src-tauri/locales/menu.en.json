@@ -76,6 +76,7 @@
   "help.shortcuts": "Keyboard Shortcuts",
   "help.help": "100mail Help",
   "help.feedback": "Report an Issue",
+  "help.feedback-sdk": "Send Feedback…",
   "diag.title": "100mail Diagnostics",
   "diag.version": "Version",
   "diag.system": "System",

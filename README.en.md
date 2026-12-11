@@ -135,7 +135,7 @@ After configuring, reopen 100mail. When adding an account, choose Gmail to start
 ## Privacy
 
 - All mail data is stored only on your computer: on macOS in `~/Library/Application Support/com.prompt2app.100mail/`, and on Windows in `%APPDATA%\com.prompt2app.100mail\` (database `mail.db`, attachment cache `attachments/`).
-- 100mail includes no analytics, ads or third-party reporting. The app connects directly only to the mail servers you add.
+- 100mail includes no analytics, ads or third-party reporting. The app connects directly only to the mail servers you add. Your feedback text, contact and screenshot are sent to prompt2app.cn only when you press Submit in "Send Feedback".
 - Authorization codes are stored only in the macOS Keychain / Windows Credential Manager (service name `com.prompt2app.100mail`), not in the database or logs.
 - Deleting an account also deletes its local data and its authorization code in the system keychain.
 

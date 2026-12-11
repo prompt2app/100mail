@@ -50,6 +50,7 @@ export const MENU_IDS = [
   "mark-spam",
   "move-to",
   "shortcuts",
+  "feedback-sdk",
 ] as const;
 
 export type MenuId = (typeof MENU_IDS)[number];
