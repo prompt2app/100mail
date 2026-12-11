@@ -1691,8 +1691,8 @@ async fn oauth_callback_with_bad_state_is_ignored() {
 
 #[test]
 fn oauth_config_and_qq_code_helpers() {
-    assert_eq!(mail_core::oauth::match_qq_auth_code(" abcdefghijklmnop "), Some("abcdefghijklmnop".to_string()));
-    assert_eq!(mail_core::oauth::match_qq_auth_code("ABCDEFGHIJKLMNOP"), None);
+    assert_eq!(mail_core::oauth::match_auth_code(" abcdefghijklmnop "), Some("abcdefghijklmnop".to_string()));
+    assert_eq!(mail_core::oauth::match_auth_code("ABCDEFGHIJKLMNOP").as_deref(), Some("ABCDEFGHIJKLMNOP"));
     assert!(providers::list_providers().iter().any(|p| p.id == "gmail" && p.oauth_provider == Some(mail_core::model::OAuthProvider::Gmail)));
     assert!(providers::list_providers().iter().filter(|p| p.oauth_provider.is_some()).count() == 1);
 }

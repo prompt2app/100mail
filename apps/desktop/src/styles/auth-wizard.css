@@ -148,7 +148,7 @@
 .aw-code-cell {
   width: 19px; height: 36px; padding: 0; box-sizing: border-box; border-radius: 6px; text-align: center;
   border: 1px solid var(--aw-hair); background: var(--field, #fff); color: inherit;
-  font: 600 15px/1 ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: lowercase;
+  font: 600 15px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .aw-code-cell:focus { border-color: var(--accent, #0053ce); }
 .aw-code-cell:disabled { opacity: 0.5; }

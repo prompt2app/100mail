@@ -7,7 +7,8 @@
   var CFG = __AUTH_CONFIG__;
   var T = CFG.t;
   var STEPS = T.steps;
-  var CODE_RE = /^[a-z]{16}$/;
+  // 16 位字母或数字、至少一个字母：QQ 是小写字母，网易 163 / 126 是大写字母和数字混合
+  var CODE_RE = /^(?=.*[A-Za-z])[A-Za-z0-9]{16}$/;
   var sent = false;
   var autoJumped = false;
   var currentStep = 0;
@@ -120,7 +121,7 @@
   }
 
   function findCode() {
-    // 只看叶子元素的文本：16 位小写字母，且附近（祖先 4 层内）出现「授权码」字样。
+    // 只看叶子元素的文本：16 位授权码，且附近（祖先 4 层内）出现「授权码」字样。
     var els = document.querySelectorAll("span,div,p,b,strong,td,input,textarea,code");
     for (var i = 0; i < els.length; i++) {
       var el = els[i];

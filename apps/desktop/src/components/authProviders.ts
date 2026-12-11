@@ -63,5 +63,8 @@ export function emailMatchesProvider(email: string, meta: AuthProviderMeta): boo
   return meta.emailDomains.includes(email.slice(at + 1));
 }
 
-/** 16 位小写字母授权码（与 mail-core match_qq_auth_code 一致）。 */
-export const AUTH_CODE_RE = /^[a-z]{16}$/;
+/**
+ * 16 位授权码（与 mail-core match_auth_code 一致）：字母或数字，至少有一个字母，保留大小写。
+ * QQ 是 16 位小写字母；网易 163 / 126 是大写字母和数字混合（GitHub issue #1：之前只认小写字母，163 的数字输不进去）。
+ */
+export const AUTH_CODE_RE = /^(?=.*[A-Za-z])[A-Za-z0-9]{16}$/;

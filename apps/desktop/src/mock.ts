@@ -1856,7 +1856,7 @@ export async function mockInvoke(cmd: string, args: Args = {}): Promise<unknown>
         }
       }
       const v = (txt ?? "").trim();
-      return /^[a-z]{16}$/.test(v) ? v : null;
+      return /^(?=.*[A-Za-z])[A-Za-z0-9]{16}$/.test(v) ? v : null;
     }
     // ---- 授权码向导（第二轮 §13）：浏览器里由 AuthCodeWizard 的模拟面板代替内嵌窗口 ----
     case "open_auth_window":

@@ -309,7 +309,7 @@ export function AuthCodeWizard({ provider, onBack, onClose, onDone, onError }: P
               </label>
             )}
             <div className="aw-field-label">{t("awCodeLabel")}</div>
-            <AuthCodeInput value={code} onChange={(v) => { setCode(v); setCodeFromWindow(false); }} autoFocus />
+            <AuthCodeInput value={code} onChange={(v) => { setCode(v); setCodeFromWindow(false); }} lowercase={provider === "qq"} autoFocus />
             {codeFromWindow && (
               <p className="aw-ok aw-small">✓ {t("awFromWindow")}</p>
             )}

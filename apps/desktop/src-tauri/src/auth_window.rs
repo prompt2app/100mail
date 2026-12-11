@@ -5,7 +5,7 @@
 //!   注入脚本不会在第三方页面里运行。
 //! - 远程页面拿不到任何百邮命令：capabilities/auth-remote.json 只对该标签、只对精确主机放开
 //!   `submit_auth_code` 这一个命令。
-//! - `submit_auth_code` 再校验：窗口标签、顶层 URL 的精确主机与 https、16 位小写字母，并且只在
+//! - `submit_auth_code` 再校验：窗口标签、顶层 URL 的精确主机与 https、16 位授权码（字母或数字），并且只在
 //!   「窗口正在等待授权码」（由 open_auth_window 置位）时接受一次；提交后立即清除等待状态。
 //! - 窗口销毁事件带上打开时的代数，旧窗口的延迟 Destroyed 不会误报新窗口已关闭。
 //! - 授权码不写日志。
@@ -207,7 +207,7 @@ pub fn close(app: &AppHandle) {
     }
 }
 
-/// 远程页面回传授权码。校验：调用方窗口标签、顶层 URL 的精确主机与 https、16 位小写字母、
+/// 远程页面回传授权码。校验：调用方窗口标签、顶层 URL 的精确主机与 https、16 位授权码（字母或数字）、
 /// 窗口处于等待中且服务商一致；通过后清除等待状态，只接受一次。
 pub fn submit(app: &AppHandle, webview: &tauri::Webview, code: &str) -> Result<(), String> {
     if webview.label() != AUTH_LABEL {
@@ -218,7 +218,7 @@ pub fn submit(app: &AppHandle, webview: &tauri::Webview, code: &str) -> Result<(
         .iter()
         .find(|p| url_allowed(p, &url))
         .ok_or_else(|| "来源不被允许".to_string())?;
-    let code = mail_core::oauth::match_qq_auth_code(code).ok_or_else(|| "授权码格式不对".to_string())?;
+    let code = mail_core::oauth::match_auth_code(code).ok_or_else(|| "授权码格式不对".to_string())?;
     {
         let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
         match *pending {

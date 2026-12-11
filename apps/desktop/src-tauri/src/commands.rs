@@ -466,11 +466,11 @@ pub async fn oauth_cancel(state: State<'_, AppState>) -> CmdResult<()> {
     Ok(())
 }
 
-/// 读取剪贴板里的 QQ 邮箱授权码（16 位小写字母）；不匹配或读取失败返回 null。
+/// 读取剪贴板里的邮箱授权码（16 位字母或数字）；不匹配或读取失败返回 null。
 #[tauri::command]
 pub async fn read_clipboard_auth_code(app: AppHandle) -> CmdResult<Option<String>> {
     let text = app.clipboard().read_text().ok();
-    Ok(text.as_deref().and_then(mail_core::oauth::match_qq_auth_code))
+    Ok(text.as_deref().and_then(mail_core::oauth::match_auth_code))
 }
 
 #[tauri::command]

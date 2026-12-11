@@ -327,10 +327,11 @@ pub async fn fetch_userinfo(client: &OAuthClient, access_token: &str) -> Result<
     Ok((email, name))
 }
 
-/// 剪贴板里的 QQ 邮箱授权码：去首尾空白后必须是 16 位小写字母（DESIGN：`^[a-z]{16}$`）。
-pub fn match_qq_auth_code(text: &str) -> Option<String> {
+/// 邮箱授权码：去首尾空白后是 16 位字母或数字，且至少有一个字母（排除 16 位卡号之类），保留大小写。
+/// QQ 是 16 位小写字母；网易 163 / 126 是大写字母和数字混合（GitHub issue #1）。
+pub fn match_auth_code(text: &str) -> Option<String> {
     let t = text.trim();
-    if t.len() == 16 && t.bytes().all(|b| b.is_ascii_lowercase()) {
+    if t.len() == 16 && t.bytes().all(|b| b.is_ascii_alphanumeric()) && t.bytes().any(|b| b.is_ascii_alphabetic()) {
         Some(t.to_string())
     } else {
         None
@@ -375,12 +376,14 @@ mod tests {
 
     #[test]
     fn qq_auth_code_must_be_sixteen_lowercase_letters() {
-        assert_eq!(match_qq_auth_code("  abcdefghijklmnop \n").as_deref(), Some("abcdefghijklmnop"));
-        assert_eq!(match_qq_auth_code("abcdefghijklmno"), None);
-        assert_eq!(match_qq_auth_code("abcdefghijklmnopq"), None);
-        assert_eq!(match_qq_auth_code("ABCDEFGHIJKLMNOP"), None);
-        assert_eq!(match_qq_auth_code("abcdefghijklmno1"), None);
-        assert_eq!(match_qq_auth_code("hello world"), None);
+        assert_eq!(match_auth_code("  abcdefghijklmnop \n").as_deref(), Some("abcdefghijklmnop"));
+        assert_eq!(match_auth_code("abcdefghijklmno"), None);
+        assert_eq!(match_auth_code("abcdefghijklmnopq"), None);
+        assert_eq!(match_auth_code("ABCDEFGHIJKLMNOP").as_deref(), Some("ABCDEFGHIJKLMNOP"));
+        assert_eq!(match_auth_code("QWER1234ASDF5678").as_deref(), Some("QWER1234ASDF5678"));
+        assert_eq!(match_auth_code("1234567812345678"), None);
+        assert_eq!(match_auth_code("abcd-efgh-ijkl-mn"), None);
+        assert_eq!(match_auth_code("hello world"), None);
     }
 
     #[test]
