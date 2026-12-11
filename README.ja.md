@@ -2,7 +2,7 @@
   <img src="apps/desktop/public/app-icon.svg" width="128" alt="100mail">
 </p>
 
-<h1 align="center">百邮 100mail</h1>
+<h1 align="center">100mail</h1>
 
 <p align="center"><a href="README.md">中文</a> · <a href="README.en.md">English</a> · <b>日本語</b> · <a href="README.ko.md">한국어</a></p>
 
@@ -25,7 +25,7 @@
 </p>
 <p align="center"><sub>スクリーンショットは内蔵のデモデータを使用しています。登場する人名とメールアドレスはすべて架空のものです。</sub></p>
 
-百邮（100mail）は、macOS と Windows に対応したオープンソースのデスクトップメールクライアントです。Tauri 2 + Rust + React で構築されており、軽量で起動が速いのが特長です。QQメール、163 / 126、Tencent 企業メール、Gmail、iCloud、Outlook など、一般的な IMAP/SMTP メールに対応しています。すべてのメールはお使いのパソコンにのみ保存され、クラウドを経由する中継や利用統計の送信は行いません。
+100mail（百邮）は、macOS と Windows に対応したオープンソースのデスクトップメールクライアントです。Tauri 2 + Rust + React で構築されており、軽量で起動が速いのが特長です。QQメール、163 / 126、Tencent 企業メール、Gmail、iCloud、Outlook など、一般的な IMAP/SMTP メールに対応しています。すべてのメールはお使いのパソコンにのみ保存され、クラウドを経由する中継や利用統計の送信は行いません。
 
 > **English**: 100mail is an open-source, local-first email client for macOS and Windows built with Tauri 2, Rust and React. Unified inbox, fast IMAP sync (tuned for QQ Mail / NetEase / Tencent Exmail), sender blocklist, inbox rules, snooze, undo send, full-text search (Chinese supported), and a CLI so AI agents can read and send mail. Licensed under AGPL-3.0.
 

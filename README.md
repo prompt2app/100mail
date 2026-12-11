@@ -2,7 +2,7 @@
   <img src="apps/desktop/public/app-icon.svg" width="128" alt="100mail">
 </p>
 
-<h1 align="center">百邮 100mail</h1>
+<h1 align="center">100mail 百邮</h1>
 
 <p align="center"><b>中文</b> · <a href="README.en.md">English</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></p>
 
@@ -18,14 +18,14 @@
 </p>
 
 <p align="center">
-  <img src="screenshots/light.png" width="860" alt="百邮 100mail 浅色界面">
+  <img src="screenshots/light.png" width="860" alt="100mail 百邮 浅色界面">
 </p>
 <p align="center">
-  <img src="screenshots/dark.png" width="860" alt="百邮 100mail 深色界面">
+  <img src="screenshots/dark.png" width="860" alt="100mail 百邮 深色界面">
 </p>
 <p align="center"><sub>截图使用内置演示数据，人名与邮箱均为虚构。</sub></p>
 
-百邮（100mail）是一个开源的桌面邮箱客户端，支持 macOS 和 Windows，用 Tauri 2 + Rust + React 构建，体积小、启动快。支持 QQ 邮箱、163/126、腾讯企业邮、Gmail、iCloud、Outlook 等常见 IMAP/SMTP 邮箱。所有邮件只存在你自己的电脑上，没有云端中转、没有统计上报。
+100mail（百邮）是一个开源的桌面邮箱客户端，支持 macOS 和 Windows，用 Tauri 2 + Rust + React 构建，体积小、启动快。支持 QQ 邮箱、163/126、腾讯企业邮、Gmail、iCloud、Outlook 等常见 IMAP/SMTP 邮箱。所有邮件只存在你自己的电脑上，没有云端中转、没有统计上报。
 
 > **English**: 100mail is an open-source, local-first email client for macOS and Windows built with Tauri 2, Rust and React. Unified inbox, fast IMAP sync (tuned for QQ Mail / NetEase / Tencent Exmail), sender blocklist, inbox rules, snooze, undo send, full-text search (Chinese supported), and a CLI so AI agents can read and send mail. Licensed under AGPL-3.0.
 
