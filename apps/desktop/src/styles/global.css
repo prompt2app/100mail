@@ -2254,6 +2254,28 @@ kbd {
   padding: 18px 22px 24px;
 }
 
+.settings-about {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 22px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--faint);
+}
+.settings-about-text {
+  flex: 1;
+  min-width: 0;
+}
+.settings-about a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.settings-about a:hover {
+  text-decoration: underline;
+}
+
 .section-head {
   display: flex;
   align-items: center;

@@ -4,7 +4,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Account, Settings } from "../types";
 import { useT } from "../context";
 import type { TranslationKey } from "../i18n";
-import { ensureNotificationPermission, removeAccount, setAccountEnabled, updateAccount } from "../api";
+import { ensureNotificationPermission, openLink, removeAccount, setAccountEnabled, updateAccount } from "../api";
+import { getVersion } from "@tauri-apps/api/app";
 import { Icon } from "./Icon";
 import { BlocklistTab } from "./BlocklistTab";
 import { RulesTab } from "./RulesTab";
@@ -28,6 +29,30 @@ interface Props {
 }
 
 const ACCENT_SWATCHES = ["#0053CE", "#0EA5A4", "#F59E0B", "#EF4444", "#22C55E", "#3B82F6", "#EC4899", "#64748B"];
+
+/** 设置窗口底部「关于」：版本、作者、去试试、反馈问题（和百密设置页的「关于」一样）。 */
+function AboutFooter({ settings }: { settings: Settings }) {
+  const { t } = useT();
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    getVersion().then(setVersion).catch(() => setVersion(""));
+  }, []);
+  return (
+    <footer className="settings-about">
+      <div className="settings-about-text">
+        <div>
+          {t("aboutAppName")} {version} · {t("aboutAuthor")}{" "}
+          <a href="https://github.com/prompt2app" onClick={(e) => { e.preventDefault(); void openLink("https://github.com/prompt2app"); }}>prompt2app</a>
+        </div>
+        <div>
+          {t("aboutMadeWith")}{" "}
+          <a href={t("aboutBuilderUrl")} onClick={(e) => { e.preventDefault(); void openLink(t("aboutBuilderUrl")); }}>{t("aboutTryIt")}</a>
+        </div>
+      </div>
+      <button className="btn small" onClick={() => void openFeedback(settings)}>{t("feedbackButton")}</button>
+    </footer>
+  );
+}
 
 export function SettingsPanel(props: Props) {
   const { t } = useT();
@@ -73,6 +98,7 @@ export function SettingsPanel(props: Props) {
           {tab === "agents" && <AgentsTab accounts={props.accounts} onError={props.onError} onSuccess={props.onSuccess} />}
           {tab === "shortcuts" && <ShortcutsTab />}
         </div>
+        <AboutFooter settings={props.settings} />
       </div>
     </div>
   );
