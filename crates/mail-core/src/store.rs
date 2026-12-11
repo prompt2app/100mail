@@ -1542,10 +1542,17 @@ fn push_text_term(term: &str, conds: &mut Vec<String>, ps: &mut Vec<Value>) {
             ps.push(Value::Text(pat.clone()));
         }
     } else {
-        conds.push("(subject LIKE ? ESCAPE '\\' OR sum_json LIKE ? ESCAPE '\\')".into());
+        // 1~2 个字符（中文词大多两个字）FTS5 trigram 索引不到，只能 LIKE。
+        // 除了标题和摘要，还要搜正文：只出现在正文里的词（如「分栏」）以前完全搜不到。
+        conds.push(
+            "(subject LIKE ? ESCAPE '\\' OR sum_json LIKE ? ESCAPE '\\' \
+              OR id IN (SELECT message_id FROM fts WHERE body LIKE ? ESCAPE '\\'))"
+                .into(),
+        );
         let pat = format!("%{}%", like_escape(term));
-        ps.push(Value::Text(pat.clone()));
-        ps.push(Value::Text(pat));
+        for _ in 0..3 {
+            ps.push(Value::Text(pat.clone()));
+        }
     }
 }
 
@@ -1828,6 +1835,18 @@ mod search_tests {
         // 三个字符以下退化为 LIKE，且通配符被转义
         assert_eq!(ids(&st, "张%", all.clone()), Vec::<String>::new());
         assert_eq!(ids(&st, "会议", MailboxRef::Role { role: FolderRole::Inbox, account_id: None }), vec!["m2", "m4"]);
+    }
+
+    #[test]
+    fn short_terms_match_body_text() {
+        let st = Store::open_in_memory().unwrap();
+        st.put_folder(&folder("a1-inbox", "a1", FolderRole::Inbox)).unwrap();
+        let now = 1_000_000_000_000i64;
+        // 标题、发件人、摘要里都没有搜索词，只有正文里有（模拟「分栏」只出现在升级日志正文里）
+        let mut m = msg("m1", "a1-inbox", "a1", "升级日志", ("通知", "notice@x.com"), "me@a1.com", now, false, false);
+        m.extra.text = Some("本次更新新增分栏功能：支持行分栏、列分栏和组内分栏。".into());
+        st.upsert_message(&m).unwrap();
+        assert_eq!(ids(&st, "分栏", MailboxRef::Everything { account_id: None }), vec!["m1"]);
     }
 }
 
