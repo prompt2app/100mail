@@ -1,6 +1,6 @@
 [package]
 name = "mail-cli"
-version = "0.1.23"
+version = "0.1.24"
 description = "100mail (百邮) command-line tool: lets AI agents and the terminal list, search, read and send mail"
 edition = "2021"
 license = "AGPL-3.0-only"
