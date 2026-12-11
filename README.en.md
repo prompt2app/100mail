@@ -31,6 +31,72 @@
 
 > ✨ This project was generated online with **[Prompt2App](https://prompt2app.dev)**: describe the software you want in one sentence, and AI writes a complete project and packages it. Want something similar? [Generate one from a sentence →](https://prompt2app.dev/create)
 
+<!-- guide:start -->
+## How to use
+
+### Unified inbox
+**Many mailboxes, one inbox.** `Inbox` `Pinned` `Archive`
+
+![Unified inbox](screenshots/light.en.png)
+
+QQ, 163, Gmail, iCloud, Outlook and more can all be added. Mail is sorted into Inbox, Pinned, Drafts, Sent and Archive, and you can view just one account.
+
+1. On Mac, download the dmg and drag 100mail into "Applications"; on Windows, just download setup.exe and run it
+2. Add mailbox: for QQ, 163 and others, sign in with an authorization code. The add-account page explains how to get one
+3. Click an account or category on the left to switch between them
+
+### Dark theme
+**Read mail at night without the glare.** `⇧⌘L`
+
+![Dark theme](screenshots/dark.en.png)
+
+Dark and light interfaces, following the system or switched manually. Press ⇧⌘L to switch right away.
+
+1. Press ⇧⌘L to switch between dark and light
+2. Or click the moon or sun icon at the bottom left to switch
+
+## More handy features
+
+| Feature | How | Shortcut |
+|---|---|---|
+| Handle email with the keyboard in one go | In the list, press j and k to select emails up and down, e to archive, r to reply and c to write a new email. All common single keys can be changed in "Settings → Shortcuts". | `j` `k` `e` `r` `c` |
+| Search and inbox rules | Press / or ⌘F to search. It supports from:, subject:, has:attachments and more, and common filters can be filled in with one click. Press ! to block a sender; manage the blocklist and inbox rules in Settings. | `/` `⌘F` `!` |
+| New mail arrives instantly, with notifications | New mail in the inbox is fetched right away, and you can press ⌘R to fetch immediately. After you close the window it keeps receiving mail in the background, and the Dock icon shows the unread count. | `⌘R` |
+| Command palette | Press ⌘K to open the command palette and type a feature name to run it directly. | `⌘K` |
+| Interface size | Use shortcuts to zoom the interface in and out, and ⌘0 resets to the default size. | `⌘+` `⌘-` `⌘0` |
+| Command line for AI | Comes with a 100mail command, so AI assistants like Claude Code can view, search and send email. It's off by default and can only access the accounts you check. | `Settings` |
+| Chinese, English, Japanese, Korean | It follows the system language by default. Press ⌘, to open Settings and switch, and menus, notifications and dates are translated too. | `⌘,` |
+
+## Keyboard shortcuts
+
+| Action | Shortcut |
+|---|---|
+| Next / Previous email | `j` / `k` |
+| Open email | `Return` / `o` |
+| Archive | `e` |
+| Delete | `#` |
+| Block sender | `!` |
+| Starred | `s` |
+| Pinned | `p` |
+| Mark as unread | `u` |
+| Remind me later | `h` |
+| Reply / Reply all / Forward | `r` / `a` / `f` |
+| Write new email | `c` / `⌘N` |
+| Search | `/` / `⌘F` |
+| Command palette | `⌘K` |
+| Fetch now | `⌘R` |
+| Print | `⌘P` |
+| Send draft | `⌘Return` |
+| Switch between dark and light | `⇧⌘L` |
+| Show or hide sidebar | `⌥⌘S` |
+| Inbox / Pinned / Drafts / Sent / Archive | `⌘1 - ⌘5` |
+| Settings | `⌘,` |
+| Zoom in / Zoom out / Reset size | `⌘+` / `⌘-` / `⌘0` |
+| Close window (keep receiving mail in background) | `⌘W` |
+| Quit | `⌘Q` |
+
+<!-- guide:end -->
+
 ## Features
 
 **Fast sync, nothing missed**
