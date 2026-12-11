@@ -34,6 +34,8 @@ const ACCENT_SWATCHES = ["#0053CE", "#0EA5A4", "#F59E0B", "#EF4444", "#22C55E", 
 function AboutFooter({ settings }: { settings: Settings }) {
   const { t } = useT();
   const [version, setVersion] = useState("");
+  // 作者链接到官网（按界面语言：中文首页 / en / ja），不跳 GitHub
+  const site = t("aboutBuilderUrl").split("?")[0];
   useEffect(() => {
     getVersion().then(setVersion).catch(() => setVersion(""));
   }, []);
@@ -42,7 +44,7 @@ function AboutFooter({ settings }: { settings: Settings }) {
       <div className="settings-about-text">
         <div>
           {t("aboutAppName")} {version} · {t("aboutAuthor")}{" "}
-          <a href="https://github.com/prompt2app" onClick={(e) => { e.preventDefault(); void openLink("https://github.com/prompt2app"); }}>prompt2app</a>
+          <a href={site} onClick={(e) => { e.preventDefault(); void openLink(site); }}>prompt2app</a>
         </div>
         <div>
           {t("aboutMadeWith")}{" "}
