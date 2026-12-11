@@ -34,9 +34,6 @@ const LOCALE_KO: &str = include_str!("../locales/menu.ko.json");
 /// 支持的界面语言（与前端 src/i18n.ts 的 Lang 一致）。
 pub const LANGS: &[&str] = &["zh", "en", "ja", "ko"];
 
-// 仓库地址（关于窗口里的「源码」链接用）。
-// 【待确认】当前仍是占位地址 prompt2app/100mail，正式仓库地址确定后替换 REPO_URL。
-pub const REPO_URL: &str = "https://github.com/prompt2app/100mail";
 /// 「百邮帮助」：官网介绍页（按界面语言；韩语没有对应页面，用英文）
 pub fn help_url(lang: &str) -> &'static str {
     match lang {

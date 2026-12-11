@@ -3,7 +3,6 @@
   "app.about": "100mail について",
   "about.tagline": "オープンソースでローカルファーストのメールクライアント",
   "about.website": "公式サイト",
-  "about.source": "ソースコード",
   "about.license": "AGPL-3.0 ライセンス",
   "about.madeWith": "百邮は Prompt2App でひと言から生成されました。あなたも自分のアプリを作れます。",
   "about.tryIt": "試してみる →",

@@ -1,7 +1,7 @@
 //! macOS「关于百邮」面板。
 //!
 //! 系统自带的关于面板大小随内容变化：只给名字和版本时只有一小块，版本号还会显示成「0.1.9 (0.1.9)」。
-//! 这里自己调用 `orderFrontStandardAboutPanelWithOptions:`，补上简介、官网 / 源代码链接（可点击）
+//! 这里自己调用 `orderFrontStandardAboutPanelWithOptions:`，补上简介、官网链接（可点击）
 //! 和版权行；构建号传空字符串，括号里那份重复的版本号就不显示了。
 //! 说明文字用 HTML 生成富文本：居中、可点链接；深色模式下系统会自动把黑字映射成浅色。
 
@@ -18,7 +18,7 @@ fn builder_url(lang: &str) -> &'static str {
 
 /// 「关于」面板说明区的 HTML（单独拆出来便于测试）。
 pub fn credits_html(lang: &str) -> String {
-    use crate::menu::{text, REPO_URL};
+    use crate::menu::text;
     const SITE_URL: &str = "https://prompt2app.dev";
     let esc = |s: String| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let colon = if matches!(lang, "zh" | "ja") { "：" } else { ": " };
@@ -33,7 +33,7 @@ pub fn credits_html(lang: &str) -> String {
             r#"<div style="font-family:-apple-system,'PingFang SC',sans-serif;font-size:13px;line-height:1.7;text-align:center;color:#000">"#,
             "<div>{tagline}</div>",
             r#"<div style="font-size:12px">{made} <a href="{builder}">{try_it}</a></div>"#,
-            r#"<div style="font-size:12px">{site}<br>{source}</div>"#,
+            r#"<div style="font-size:12px">{site}</div>"#,
             r#"<div style="font-size:11px;color:#666">{license}</div>"#,
             "</div>"
         ),
@@ -42,7 +42,6 @@ pub fn credits_html(lang: &str) -> String {
         try_it = esc(text(lang, "about.tryIt")),
         builder = builder_url(lang),
         site = link("about.website", SITE_URL),
-        source = link("about.source", REPO_URL),
         license = esc(text(lang, "about.license")),
     )
 }
@@ -113,7 +112,7 @@ mod tests {
         for lang in ["zh", "en", "ja", "ko"] {
             let h = credits_html(lang);
             assert!(h.contains(r#"href="https://prompt2app.dev""#), "{lang}");
-            assert!(h.contains(crate::menu::REPO_URL), "{lang}");
+            assert!(!h.contains("github"), "{lang} 软件里不放 GitHub 链接");
             assert!(h.contains("/?ref=100mail"), "{lang}");
             assert!(!h.contains("about."), "{lang} 缺文案：{h}");
             assert!(h.starts_with(r#"<meta charset="utf-8">"#), "{lang} 要声明 UTF-8，否则乱码");

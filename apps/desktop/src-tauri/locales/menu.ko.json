@@ -3,7 +3,6 @@
   "app.about": "100mail에 관하여",
   "about.tagline": "오픈소스, 로컬 우선 이메일 클라이언트",
   "about.website": "웹사이트",
-  "about.source": "소스 코드",
   "about.license": "AGPL-3.0 라이선스",
   "about.madeWith": "100mail은 Prompt2App으로 한 문장만으로 만들어졌습니다. 나만의 앱도 만들어 보세요.",
   "about.tryIt": "사용해 보기 →",
