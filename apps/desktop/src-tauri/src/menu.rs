@@ -34,11 +34,16 @@ const LOCALE_KO: &str = include_str!("../locales/menu.ko.json");
 /// 支持的界面语言（与前端 src/i18n.ts 的 Lang 一致）。
 pub const LANGS: &[&str] = &["zh", "en", "ja", "ko"];
 
-// 仓库外链：检查更新 / 百邮帮助 / 反馈问题都从 REPO_URL 派生。改仓库地址只改这一处。
+// 仓库地址（关于窗口里的「源码」链接用）。
 // 【待确认】当前仍是占位地址 prompt2app/100mail，正式仓库地址确定后替换 REPO_URL。
 pub const REPO_URL: &str = "https://github.com/prompt2app/100mail";
-pub fn readme_url() -> String {
-    format!("{REPO_URL}#readme")
+/// 「百邮帮助」：官网介绍页（按界面语言；韩语没有对应页面，用英文）
+pub fn help_url(lang: &str) -> &'static str {
+    match lang {
+        "zh" => "https://prompt2app.dev/apps/100mail/",
+        "ja" => "https://prompt2app.dev/ja/apps/100mail/",
+        _ => "https://prompt2app.dev/en/apps/100mail/",
+    }
 }
 
 /// 点击后发 `menu://<id>` 事件给前端的自定义菜单项 id（与 src/menu.ts 的 MENU_IDS 一致，测试里断言）。
@@ -618,7 +623,7 @@ pub fn on_event(app: &AppHandle<Wry>, id: &str) {
         "check-update" => {
             let _ = app.emit("update://check", ());
         }
-        "help" => open_url(app, &readme_url()),
+        "help" => open_url(app, help_url(&current_lang(app))),
         "diagnostics" => copy_diagnostics(app),
         _ if ACTION_IDS.contains(&id) => {
             let _ = app.emit(&format!("menu://{id}"), ());
