@@ -1,6 +1,6 @@
 {
   "name": "@100mail/desktop",
-  "description": "百邮 100mail：开源、本地优先的 macOS 邮件客户端（Tauri 2 + Rust + React）",
+  "description": "100mail 百邮：开源、本地优先的 macOS 邮件客户端（Tauri 2 + Rust + React）",
   "keywords": [
     "email",
     "mail-client",
