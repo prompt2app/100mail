@@ -23,6 +23,7 @@ import "./styles/r13-windows.css";
 import "./styles/r38-blocklist.css";
 import "./styles/r39-drafts.css";
 import "./styles/r40-spark-row.css";
+import "./styles/r41-settings-groups.css";
 
 // Windows：样式微调（字体、无红绿灯留白）和 Ctrl 快捷键
 if (IS_WIN) document.documentElement.classList.add("platform-win");

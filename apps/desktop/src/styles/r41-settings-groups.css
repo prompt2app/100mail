@@ -1,0 +1,301 @@
+/* 设置窗口整体尺寸：设置窗口和从设置里打开的弹窗（命令行工具、收件规则、屏蔽、添加账号）里，
+   字号整体比正文区小一级——正文 13px、说明 12px，和 macOS 系统设置一致。
+   只在这里重定义 --fs-* 变量，各页面原来的层级不变；仍乘 --ui-scale，跟着「界面大小」缩放。 */
+.settings,
+.rule-dialog,
+.block-dialog,
+.aw-dialog {
+  --fs-2xs: calc(10px * var(--ui-scale));
+  --fs-cap: calc(11px * var(--ui-scale));
+  --fs-xs: calc(12px * var(--ui-scale));
+  --fs-sm: calc(12px * var(--ui-scale));
+  --fs-base: calc(13px * var(--ui-scale));
+  --fs-md: calc(14px * var(--ui-scale));
+  --fs-lg: calc(16px * var(--ui-scale));
+  --fs-xl: calc(18px * var(--ui-scale));
+  --fs-2xl: calc(20px * var(--ui-scale));
+  font-size: var(--fs-base);
+}
+
+/* 控件跟着字号一起收小 */
+.settings .settings-tabs button {
+  height: 26px;
+  padding: 0 12px;
+  font-size: var(--fs-base);
+}
+
+.settings .setting-label {
+  font-size: var(--fs-md);
+}
+
+/* 说明文字 11px（macOS 系统设置的说明字号） */
+.settings .setting-label .faint.small,
+.settings .faint.small,
+.settings .bl-meta,
+.settings .bl-hint,
+.settings .bl-footnote,
+.rule-dialog .faint.small,
+.aw-dialog .faint.small {
+  font-size: var(--fs-sm);
+}
+
+.settings .setting-label .faint.small {
+  margin-top: 2px;
+  line-height: 1.45;
+}
+
+.settings .segmented,
+.rule-dialog .segmented,
+.aw-dialog .segmented {
+  padding: 2px;
+  border-radius: 6px;
+}
+
+/* 分段控件、按钮：macOS 常规尺寸控件 13px */
+.settings .segmented button,
+.rule-dialog .segmented button,
+.aw-dialog .segmented button {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 4px;
+  font-size: var(--fs-base);
+}
+
+.settings .btn,
+.rule-dialog .btn,
+.block-dialog .btn,
+.aw-dialog .btn {
+  height: 28px;
+  font-size: var(--fs-base);
+}
+
+.settings .btn.small,
+.rule-dialog .btn.small,
+.block-dialog .btn.small,
+.aw-dialog .btn.small,
+.settings .bl-rule .btn.small {
+  height: 24px;
+  padding: 0 10px;
+  font-size: var(--fs-base);
+}
+
+.settings .toggle {
+  width: 36px;
+  height: 20px;
+  border-radius: 10px;
+}
+
+.settings .toggle .knob {
+  width: 16px;
+  height: 16px;
+}
+
+.settings .toggle.on .knob {
+  transform: translateX(16px);
+}
+
+/* 收件规则里的开关和其他开关一样大 */
+.settings .rule-switch {
+  width: 36px;
+  height: 20px;
+}
+
+.settings .rule-switch-knob {
+  width: 16px;
+  height: 16px;
+}
+
+.settings .rule-switch.on .rule-switch-knob {
+  transform: translateX(16px);
+}
+
+/* 命令行工具弹窗：账号行收紧 */
+.settings .cli-account {
+  padding: 6px 8px;
+  gap: 8px;
+}
+
+.settings .cli-check {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+
+/* ---- 通用：按「显示 / 阅读 / 写信 / 收信与同步 / 系统」分组，每组一张圆角卡片 ---- */
+.general-tab {
+  gap: 22px;
+  padding-top: 4px;
+}
+
+.set-group-title {
+  margin: 0 0 8px 4px;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.set-card {
+  background: var(--pane-2);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0 18px;
+}
+
+.set-card .setting-row {
+  padding: 11px 0;
+  min-height: 48px;
+  box-sizing: border-box;
+}
+
+.set-card .setting-row:last-child {
+  border-bottom: 0;
+}
+
+.set-card .setting-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.set-card .setting-row > div:last-child {
+  flex: none;
+}
+
+/* ---- 各页统一：小节标题都用灰色小标题，列表都用和「通用」一样的浅底圆角卡片 ---- */
+.settings .bl-title,
+.settings .accounts-tab .section-head h3,
+.settings .cli-section-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.settings .bl-section {
+  gap: 6px;
+}
+
+.settings .bl-list {
+  background: var(--pane-2);
+  border-radius: var(--radius-lg);
+}
+
+.settings .bl-footnote {
+  margin-top: 2px;
+  line-height: 1.5;
+}
+
+/* 收件规则：一行一条，文字 13px，按钮在右侧对齐 */
+.settings .rules-tab .rule-row {
+  padding: 10px 14px;
+  gap: 10px;
+}
+
+.settings .rule-sum {
+  font-size: var(--fs-md);
+  line-height: 1.45;
+}
+
+.settings .rules-tab .bl-meta {
+  margin-top: 2px;
+}
+
+/* 列表不再单独限高滚动：整页只有一个滚动条（用户 12-14：屏蔽列表页两个滚动条） */
+.settings .bl-list,
+.settings .blocklist-tab:not(:has(.bl-log-section.open)) .bl-section:not(.bl-log-section) .bl-list {
+  max-height: none;
+  overflow: visible;
+}
+
+/* 屏蔽列表页：小节间距、添加栏和行高跟其他页统一 */
+.settings .blocklist-tab {
+  gap: 18px;
+}
+
+.settings .bl-add input,
+.settings .bl-add select,
+.settings .bl-add .bl-select-wrap select,
+.settings .bl-add .btn.small,
+.settings .bl-search input {
+  height: 28px;
+  font-size: var(--fs-base);
+}
+
+.settings .bl-rule {
+  padding: 7px 14px;
+}
+
+.settings .bl-rule .bl-pattern {
+  font-size: var(--fs-md);
+}
+
+.settings .bl-rule .bl-meta {
+  font-size: var(--fs-sm);
+}
+
+/* 账号页：和「通用」同一套尺寸——名称 14px、说明 12px、操作 13px，卡片圆角 14px */
+.settings .accounts-tab .section-head {
+  margin-bottom: 8px;
+}
+
+.settings .account-card {
+  margin-bottom: 8px;
+  border-radius: 14px;
+  background: var(--pane-2);
+}
+
+.settings .account-card-row {
+  padding: 11px 18px;
+  gap: 12px;
+}
+
+.settings .account-card-name {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.settings .account-card-info .faint.small {
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.settings .account-card-row .link-btn {
+  font-size: var(--fs-base);
+}
+
+.settings .acc-disabled-tag {
+  font-size: var(--fs-cap);
+}
+
+/* 命令行工具弹窗：账号名不加粗（用户 12-14） */
+.settings .cli-account-name {
+  font-weight: 400;
+}
+
+/* 快捷键页：名称 13px、按键 11px、说明 12px，浅底圆角卡片 */
+.settings .shortcuts-head p {
+  font-size: var(--fs-sm);
+}
+
+.settings .shortcut-table {
+  background: var(--pane-2);
+  border-radius: 14px;
+}
+
+/* 全是单行，比「通用」小一号（用户 12-14：快捷键有点大） */
+.settings .shortcut-row {
+  padding: 6px 18px;
+  min-height: 40px;
+  font-size: var(--fs-base);
+}
+
+.settings .shortcut-row kbd {
+  font-size: var(--fs-cap);
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+
+.settings .shortcuts-tab .sc-fixed-title.faint.small {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}

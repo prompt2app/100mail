@@ -287,6 +287,8 @@ export interface Settings {
   hideDockIcon?: boolean;
   /** 自动检查新版本（默认开） */
   autoCheckUpdate?: boolean;
+  /** 同步多少邮件：最近 300 封 / 最近 3 个月 / 全部（默认全部，超出 300 封的在后台慢慢补） */
+  syncRange?: "recent" | "months3" | "all";
 }
 
 // ---- 事件载荷 ----

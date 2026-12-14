@@ -101,6 +101,7 @@ const DEFAULT_SETTINGS: Settings = {
   replyView: "quick",
   hideDockIcon: false,
   autoCheckUpdate: true,
+  syncRange: "all",
 };
 
 /** 界面大小对应的缩放系数（标准档即第 9 节尺寸表；小 ×0.92、大 ×1.12），与 global.css 的 --ui-scale 一致 */

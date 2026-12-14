@@ -154,7 +154,7 @@ function CliDialog({
                     </span>
                     <span className="cli-account-text">
                       <span className="cli-account-name">{acc.displayName}</span>
-                      <span className="faint small">{acc.email}</span>
+                      {acc.displayName !== acc.email && <span className="faint small">{acc.email}</span>}
                     </span>
                   </button>
                 );

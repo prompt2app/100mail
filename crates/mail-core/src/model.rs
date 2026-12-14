@@ -303,6 +303,19 @@ pub enum UiScale {
     Large,
 }
 
+/// 同步多少邮件：最近 300 封 / 最近 3 个月 / 全部。超出初次同步那 300 封的部分在后台慢慢补；
+/// 「全部」也受邮箱服务器自己的设置限制（如腾讯企业邮箱「收取最近 1 年的邮件」）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SyncRange {
+    #[serde(rename = "recent")]
+    Recent,
+    #[serde(rename = "months3")]
+    Months3,
+    #[default]
+    #[serde(rename = "all")]
+    All,
+}
+
 /// 回复 / 回复全部 / 转发 默认打开方式（用户 12-05）：小窗 / 小窗放大 / 独立写信窗口。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -494,6 +507,8 @@ pub struct Settings {
     pub hide_dock_icon: bool,
     /// 自动检查新版本（启动后和每 12 小时查一次 Gitee / GitHub 的最新发行版，有新版在侧栏提示）。
     pub auto_check_update: bool,
+    /// 同步多少邮件（默认全部，在后台补齐）。
+    pub sync_range: SyncRange,
 }
 
 impl Default for Settings {
@@ -513,6 +528,7 @@ impl Default for Settings {
             reply_view: ReplyView::Quick,
             hide_dock_icon: false,
             auto_check_update: true,
+            sync_range: SyncRange::All,
         }
     }
 }

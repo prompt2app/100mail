@@ -331,6 +331,14 @@ fn search_key(t: &[String], i: &mut usize, m: &FMsg) -> bool {
             })
         }
         "DELETED" => m.flags.contains("\\Deleted"),
+        "SINCE" => {
+            // 按内部日期（只比日期）：SINCE 当天及之后
+            let day = |v: &str| chrono::NaiveDate::parse_from_str(v.get(..11).unwrap_or(v), "%d-%b-%Y").ok();
+            let want = t.get(*i).and_then(|v| day(v.trim_matches('"')));
+            *i += 1;
+            let have = day(m.idate.as_deref().unwrap_or("01-Jun-2026 10:00:00 +0800"));
+            matches!((want, have), (Some(w), Some(h)) if h >= w)
+        }
         "HEADER" => {
             *i += 1; // 字段名
             let val = t.get(*i).map(|v| v.trim_matches('"').replace("\\\"", "\"")).unwrap_or_default();

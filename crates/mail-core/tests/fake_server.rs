@@ -2609,10 +2609,10 @@ async fn sparse_uids_backfill_once_for_folders_synced_by_old_version() {
     assert_eq!(sent_ids(&h).len(), 0);
     h.engine.sync_account(&h.account.id).await.unwrap();
     assert_eq!(sent_ids(&h).len(), 6, "应补拉回最近的邮件");
-    // 只补一次：本地再清空也不会再补
+    // 服务器上有、本地没有的，之后每轮都会在后台补回来（不再只补一次）
     h.engine.store().clear_folder(&fid).unwrap();
     h.engine.sync_account(&h.account.id).await.unwrap();
-    assert_eq!(sent_ids(&h).len(), 0, "补拉每个文件夹只做一次");
+    assert_eq!(sent_ids(&h).len(), 6, "本地缺的旧邮件会在后台补齐");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2698,4 +2698,70 @@ async fn body_backfill_makes_archived_body_searchable() {
     assert_eq!(search("D-U-N-S"), 1, "补下正文后正文里的词能搜到");
     assert_eq!(search("413289605"), 1);
     assert_eq!(h.engine.backfill_bodies(&h.account.id).await.unwrap(), 0, "都下完了就不再连服务器");
+}
+
+fn internal_date_days_ago(days: i64) -> String {
+    (chrono::Utc::now() - chrono::Duration::days(days)).format("%d-%b-%Y %H:%M:%S +0000").to_string()
+}
+
+/// 初次同步只拉最新 300 封；服务器上更早的（能看到多少由服务器的「收取最近 N 的邮件」决定）在后台补齐，
+/// 所有文件夹都补，不限封数，补进来的不弹通知。
+#[tokio::test(flavor = "multi_thread")]
+async fn backfills_all_server_mail_beyond_initial_window() {
+    let h = setup().await;
+    for i in 0..330 {
+        h.fake.add_at("INBOX", &msg_raw(&format!("收{i}"), "b@example.com", &format!("Message-ID: <r{i}@x>\r\n"), "x"), &[], &internal_date_days_ago(200));
+    }
+    for i in 0..320 {
+        h.fake.add("Sent Messages", &msg_raw(&format!("发{i}"), "tester@example.com", &format!("Message-ID: <s{i}@x>\r\n"), "x"), &["\\Seen"]);
+    }
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let inbox = folder_id(&h.account, "INBOX");
+    let sent = folder_id(&h.account, "Sent Messages");
+    assert_eq!(h.engine.store().folder_uids(&inbox).unwrap().len(), 330, "收件箱服务器上的都要补齐");
+    assert_eq!(h.engine.store().folder_uids(&sent).unwrap().len(), 320, "其他文件夹也要补齐");
+    assert!(new_mail_events(&h).is_empty(), "补齐的旧邮件不弹通知");
+
+    // 补完后再同步不再拉邮件头
+    let before = h.fake.count("UID FETCH");
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let per_round = h.fake.count("UID FETCH") - before;
+    let before = h.fake.count("UID FETCH");
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert_eq!(h.fake.count("UID FETCH") - before, per_round);
+    assert!(per_round < 10, "补完后不该再一批批拉：{per_round} 次 UID FETCH");
+    assert_eq!(h.engine.store().folder_uids(&inbox).unwrap().len(), 330);
+}
+
+/// 设置「最近 300 封」：不补；「最近 3 个月」：只补这段时间里的。
+#[tokio::test(flavor = "multi_thread")]
+async fn sync_range_setting_limits_backfill() {
+    let h = setup().await;
+    for i in 0..20 {
+        h.fake.add_at("INBOX", &msg_raw(&format!("老{i}"), "a@example.com", &format!("Message-ID: <o{i}@x>\r\n"), "x"), &[], &internal_date_days_ago(200));
+    }
+    for i in 0..20 {
+        h.fake.add_at("INBOX", &msg_raw(&format!("中{i}"), "a@example.com", &format!("Message-ID: <m{i}@x>\r\n"), "x"), &[], &internal_date_days_ago(30));
+    }
+    for i in 0..300 {
+        h.fake.add_at("INBOX", &msg_raw(&format!("新{i}"), "a@example.com", &format!("Message-ID: <n{i}@x>\r\n"), "x"), &[], &internal_date_days_ago(1));
+    }
+    let inbox = folder_id(&h.account, "INBOX");
+    let count = || h.engine.store().folder_uids(&inbox).unwrap().len();
+
+    let mut s = h.engine.store().get_settings().unwrap();
+    s.sync_range = SyncRange::Recent;
+    h.engine.set_settings(s.clone()).unwrap();
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert_eq!(count(), 300, "最近 300 封：不补更早的");
+
+    s.sync_range = SyncRange::Months3;
+    h.engine.set_settings(s.clone()).unwrap();
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert_eq!(count(), 320, "最近 3 个月：只补 3 个月内的");
+
+    s.sync_range = SyncRange::All;
+    h.engine.set_settings(s).unwrap();
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert_eq!(count(), 340, "全部：服务器上有的都补");
 }

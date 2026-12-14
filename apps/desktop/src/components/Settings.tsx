@@ -278,101 +278,129 @@ function GeneralTab({ settings, onChange }: { settings: Settings; onChange: (s: 
 
   return (
     <div className="general-tab">
-      <Row label={t("uiScaleLabel")} hint={t("uiScaleHint")}>
-        <Seg
-          value={settings.uiScale}
-          options={[
-            { v: "small", label: t("uiScaleSmall") },
-            { v: "standard", label: t("uiScaleStandard") },
-            { v: "large", label: t("uiScaleLarge") },
-          ]}
-          onChange={(v) => set("uiScale", v as Settings["uiScale"])}
-        />
-      </Row>
-      <Row label={t("undoSeconds")}>
-        <Seg
-          value={String(settings.undoSendSeconds)}
-          options={[
-            { v: "0", label: t("undoOff") },
-            { v: "5", label: t("undoSecondsValue", { n: 5 }) },
-            { v: "10", label: t("undoSecondsValue", { n: 10 }) },
-            { v: "20", label: t("undoSecondsValue", { n: 20 }) },
-            { v: "30", label: t("undoSecondsValue", { n: 30 }) },
-          ]}
-          onChange={(v) => set("undoSendSeconds", Number(v))}
-        />
-      </Row>
-      <Row label={t("threadedLabel")} hint={t("threadedHint")}>
-        <Toggle on={settings.threaded} onChange={(v) => set("threaded", v)} />
-      </Row>
-      <Row label={t("remoteImagesLabel")}>
-        <Seg
-          value={settings.loadRemoteImages}
-          options={[
-            { v: "never", label: t("remoteNever") },
-            { v: "ask", label: t("remoteAsk") },
-            { v: "always", label: t("remoteAlways") },
-          ]}
-          onChange={(v) => set("loadRemoteImages", v as Settings["loadRemoteImages"])}
-        />
-      </Row>
-      <Row label={t("markReadOnOpenLabel")}>
-        <Toggle on={settings.markReadOnOpen} onChange={(v) => set("markReadOnOpen", v)} />
-      </Row>
-      <Row label={t("notificationsLabel")}>
-        <Toggle
-          on={settings.notifications}
-          onChange={async (v) => {
-            if (v) await ensureNotificationPermission().catch(() => false);
-            set("notifications", v);
-          }}
-        />
-      </Row>
-      <Row label={t("replyViewLabel")} hint={t("replyViewHint")}>
-        <Seg
-          value={settings.replyView ?? "quick"}
-          options={[
-            { v: "quick", label: t("replyViewQuick") },
-            { v: "expanded", label: t("replyViewExpanded") },
-            { v: "window", label: t("replyViewWindow") },
-          ]}
-          onChange={(v) => set("replyView", v as Settings["replyView"])}
-        />
-      </Row>
-      <Row label={t("senderIconsLabel")} hint={t("senderIconsHint")}>
-        <Toggle on={settings.showSenderIcons} onChange={(v) => set("showSenderIcons", v)} />
-      </Row>
-      <AutostartRow />
-      <Row label={t("autoCheckUpdateLabel")} hint={t("autoCheckUpdateHint")}>
-        <Toggle on={settings.autoCheckUpdate !== false} onChange={(v) => set("autoCheckUpdate", v)} />
-      </Row>
-      <Row label={t("feedbackLabel")} hint={t("feedbackHint")}>
-        <button className="btn small" onClick={() => void openFeedback(settings)}>{t("feedbackButton")}</button>
-      </Row>
-      {!IS_WIN && (
-        <Row label={t("hideDockIconLabel")} hint={t("hideDockIconHint")}>
-          <Toggle on={!!settings.hideDockIcon} onChange={(v) => set("hideDockIcon", v)} />
+      <Group title={t("setGroupAppearance")}>
+        <Row label={t("themeLabel")}>
+          <Seg
+            value={settings.theme}
+            options={[
+              { v: "system", label: t("themeSystem") },
+              { v: "light", label: t("themeLight") },
+              { v: "dark", label: t("themeDark") },
+            ]}
+            onChange={(v) => set("theme", v as Settings["theme"])}
+          />
         </Row>
-      )}
-      <Row label={t("themeLabel")}>
-        <Seg
-          value={settings.theme}
-          options={[
-            { v: "system", label: t("themeSystem") },
-            { v: "light", label: t("themeLight") },
-            { v: "dark", label: t("themeDark") },
-          ]}
-          onChange={(v) => set("theme", v as Settings["theme"])}
-        />
-      </Row>
-      <Row label={t("languageLabel")}>
-        <Seg
-          value={settings.language}
-          options={LANG_OPTIONS}
-          onChange={(v) => set("language", v as Settings["language"])}
-        />
-      </Row>
+        <Row label={t("uiScaleLabel")} hint={t("uiScaleHint")}>
+          <Seg
+            value={settings.uiScale}
+            options={[
+              { v: "small", label: t("uiScaleSmall") },
+              { v: "standard", label: t("uiScaleStandard") },
+              { v: "large", label: t("uiScaleLarge") },
+            ]}
+            onChange={(v) => set("uiScale", v as Settings["uiScale"])}
+          />
+        </Row>
+        <Row label={t("languageLabel")}>
+          <Seg value={settings.language} options={LANG_OPTIONS} onChange={(v) => set("language", v as Settings["language"])} />
+        </Row>
+        <Row label={t("senderIconsLabel")} hint={t("senderIconsHint")}>
+          <Toggle on={settings.showSenderIcons} onChange={(v) => set("showSenderIcons", v)} />
+        </Row>
+      </Group>
+
+      <Group title={t("setGroupReading")}>
+        <Row label={t("threadedLabel")} hint={t("threadedHint")}>
+          <Toggle on={settings.threaded} onChange={(v) => set("threaded", v)} />
+        </Row>
+        <Row label={t("markReadOnOpenLabel")}>
+          <Toggle on={settings.markReadOnOpen} onChange={(v) => set("markReadOnOpen", v)} />
+        </Row>
+        <Row label={t("remoteImagesLabel")}>
+          <Seg
+            value={settings.loadRemoteImages}
+            options={[
+              { v: "never", label: t("remoteNever") },
+              { v: "ask", label: t("remoteAsk") },
+              { v: "always", label: t("remoteAlways") },
+            ]}
+            onChange={(v) => set("loadRemoteImages", v as Settings["loadRemoteImages"])}
+          />
+        </Row>
+      </Group>
+
+      <Group title={t("setGroupCompose")}>
+        <Row label={t("replyViewLabel")} hint={t("replyViewHint")}>
+          <Seg
+            value={settings.replyView ?? "quick"}
+            options={[
+              { v: "quick", label: t("replyViewQuick") },
+              { v: "expanded", label: t("replyViewExpanded") },
+              { v: "window", label: t("replyViewWindow") },
+            ]}
+            onChange={(v) => set("replyView", v as Settings["replyView"])}
+          />
+        </Row>
+        <Row label={t("undoSeconds")}>
+          <Seg
+            value={String(settings.undoSendSeconds)}
+            options={[
+              { v: "0", label: t("undoOff") },
+              { v: "5", label: t("undoSecondsValue", { n: 5 }) },
+              { v: "10", label: t("undoSecondsValue", { n: 10 }) },
+              { v: "20", label: t("undoSecondsValue", { n: 20 }) },
+              { v: "30", label: t("undoSecondsValue", { n: 30 }) },
+            ]}
+            onChange={(v) => set("undoSendSeconds", Number(v))}
+          />
+        </Row>
+      </Group>
+
+      <Group title={t("setGroupSync")}>
+        <Row label={t("syncRangeLabel")} hint={t("syncRangeHint")}>
+          <Seg
+            value={settings.syncRange ?? "all"}
+            options={[
+              { v: "recent", label: t("syncRangeRecent") },
+              { v: "months3", label: t("syncRangeMonths3") },
+              { v: "all", label: t("syncRangeAll") },
+            ]}
+            onChange={(v) => set("syncRange", v as NonNullable<Settings["syncRange"]>)}
+          />
+        </Row>
+        <Row label={t("notificationsLabel")}>
+          <Toggle
+            on={settings.notifications}
+            onChange={async (v) => {
+              if (v) await ensureNotificationPermission().catch(() => false);
+              set("notifications", v);
+            }}
+          />
+        </Row>
+      </Group>
+
+      <Group title={t("setGroupSystem")}>
+        <AutostartRow />
+        {!IS_WIN && (
+          <Row label={t("hideDockIconLabel")} hint={t("hideDockIconHint")}>
+            <Toggle on={!!settings.hideDockIcon} onChange={(v) => set("hideDockIcon", v)} />
+          </Row>
+        )}
+        <Row label={t("autoCheckUpdateLabel")} hint={t("autoCheckUpdateHint")}>
+          <Toggle on={settings.autoCheckUpdate !== false} onChange={(v) => set("autoCheckUpdate", v)} />
+        </Row>
+      </Group>
     </div>
+  );
+}
+
+/** 设置分组：小标题 + 圆角卡片 */
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="set-group">
+      <h3 className="set-group-title">{title}</h3>
+      <div className="set-card">{children}</div>
+    </section>
   );
 }
 

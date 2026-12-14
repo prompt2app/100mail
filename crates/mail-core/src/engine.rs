@@ -33,6 +33,11 @@ const TOKEN_REFRESH_MARGIN_MS: i64 = 60_000;
 const INITIAL_WINDOW: u32 = 300;
 /// UIDNEXT 和游标相差超过这么多个 UID 时，认为 UID 稀疏，先 UID SEARCH 再按列表拉（见 sync_folder）。
 const SPARSE_UID_SPAN: u32 = 200;
+/// 每轮同步花在后台补齐旧邮件上的最长时间：没补完下一轮接着补，不拖慢新邮件。
+/// 能补到多早由服务器决定（如腾讯企业邮箱「收取最近 1 年的邮件」），100mail 自己不限封数和天数。
+const OLD_MAIL_BUDGET: Duration = Duration::from_secs(30);
+/// 设置「最近 3 个月」按这么多天算。
+const SYNC_MONTHS3_DAYS: i64 = 92;
 /// 每轮刷新标记的最近邮件数。
 const FLAG_REFRESH_WINDOW: usize = 500;
 /// 定时收取间隔：没有 IDLE 或 IDLE 出错时每 60 秒同步一次。
@@ -666,6 +671,56 @@ impl Engine {
         }
     }
 
+    /// 后台补齐各文件夹里服务器有、本地没有的旧邮件。每轮最多花 OLD_MAIL_BUDGET，按文件夹顺序（收件箱在前）、
+    /// 每个文件夹从新到旧补，没补完的下一轮同步时重新算出来接着补。
+    /// 补进来的是旧邮件：不弹通知、不过黑名单和收件规则（规则只处理新到的邮件）。
+    async fn backfill_old(&self, account_id: &str, conn: &mut ImapConn, folders: Vec<(String, Vec<u32>)>) -> Result<()> {
+        let t0 = std::time::Instant::now();
+        for (path, missing) in folders {
+            let fid = folder_id_of(account_id, &path);
+            // 本地已有的（包括已在本地删除、还没同步到服务器的）不拉
+            let mut todo = Vec::with_capacity(missing.len());
+            for u in missing {
+                if self.store.get_message_by_uid(&fid, u)?.is_none() {
+                    todo.push(u);
+                }
+            }
+            if todo.is_empty() {
+                continue;
+            }
+            if t0.elapsed() > OLD_MAIL_BUDGET {
+                return Ok(());
+            }
+            conn.select(&path).await?;
+            tracing::info!("[{path}] 后台补齐较早的邮件：还差 {} 封", todo.len());
+            let mut n = 0usize;
+            for chunk in todo.chunks(crate::imap::FETCH_BATCH as usize) {
+                if t0.elapsed() > OLD_MAIL_BUDGET {
+                    tracing::info!("[{path}] 本轮补齐 {n} 封，剩下的下一轮继续");
+                    return Ok(());
+                }
+                let set = chunk.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+                let headers = conn.fetch_headers_set(&set, 0).await?;
+                let mut wrote = false;
+                for h in &headers {
+                    if self.store.get_message_by_uid(&fid, h.uid)?.is_some() {
+                        continue;
+                    }
+                    let stored = self.build_stored(account_id, &fid, h)?;
+                    self.store.bump_contact(&stored.summary.from.email, stored.summary.from.name.as_deref())?;
+                    self.store.upsert_message(&stored)?;
+                    n += 1;
+                    wrote = true;
+                }
+                if wrote {
+                    self.sink.emit(Event::Changed(ChangedEvent { account_id: account_id.into(), folder_ids: vec![fid.clone()] }));
+                }
+            }
+            tracing::info!("[{path}] 补齐 {n} 封较早的邮件");
+        }
+        Ok(())
+    }
+
     /// 预取收件箱里最新几封新邮件的正文（同一条连接），第一次点开时不用再现连服务器下载。
     async fn prefetch_inbox_bodies(&self, account_id: &str, conn: &mut ImapConn, inbox_path: &str) {
         let fid = folder_id_of(account_id, inbox_path);
@@ -704,7 +759,7 @@ impl Engine {
         }
         let mut changed = Vec::new();
         let t0 = std::time::Instant::now();
-        match self.sync_folder(account_id, conn, inbox, &mut changed, &roles, &known_paths).await {
+        match self.sync_folder(account_id, conn, inbox, &mut changed, &roles, &known_paths, &mut Vec::new()).await {
             Ok(n) => {
                 if n > 0 {
                     self.sink.emit(Event::Blocked(BlockedEvent { count: n }));
@@ -880,6 +935,8 @@ impl Engine {
         let mut emitted = 0usize;
         let mut errors: Vec<String> = Vec::new();
         let mut blocked_total: i64 = 0;
+        // 各文件夹里服务器有、本地没有的旧邮件（比游标小的 UID），所有文件夹同步完后在后台慢慢补
+        let mut backfill: Vec<(String, Vec<u32>)> = Vec::new();
         for rf in selectable {
             let Some(cur) = self.store.get_account(account_id)? else {
                 // 同步途中账号被删除：立即停止写入，避免孤儿数据
@@ -891,7 +948,7 @@ impl Engine {
             }
             let tf = std::time::Instant::now();
             tracing::info!("[{}] 同步文件夹 {}（{}）", acc.email, rf.name, rf.path);
-            match self.sync_folder(account_id, &mut conn, rf, &mut changed, &roles, &known_paths).await {
+            match self.sync_folder(account_id, &mut conn, rf, &mut changed, &roles, &known_paths, &mut backfill).await {
                 Ok(n) => {
                     blocked_total += n;
                     tracing::info!("[{}] 文件夹 {} 完成（{} ms）", acc.email, rf.name, tf.elapsed().as_millis());
@@ -930,6 +987,12 @@ impl Engine {
                 }
             }
         }
+        // 后台补齐旧邮件放在所有文件夹之后（收件箱排第一个）：限时，出错只记日志，不影响本轮结果
+        if !backfill.is_empty() {
+            if let Err(e) = self.backfill_old(account_id, &mut conn, backfill).await {
+                tracing::warn!("[{}] 补齐较早邮件失败，下一轮再试：{e}", acc.email);
+            }
+        }
         conn.logout().await;
         if blocked_total > 0 {
             self.sink.emit(Event::Blocked(BlockedEvent { count: blocked_total }));
@@ -953,6 +1016,7 @@ impl Engine {
         changed: &mut Vec<String>,
         roles: &HashMap<FolderRole, String>,
         known_paths: &HashSet<String>,
+        backfill_out: &mut Vec<(String, Vec<u32>)>,
     ) -> Result<i64> {
         let fid = folder_id_of(account_id, &rf.path);
         let prev = self.store.get_folder(&fid)?;
@@ -1239,6 +1303,33 @@ impl Engine {
             .map(|(_, id)| id.clone())
             .collect();
         self.store.delete_messages(&gone)?;
+        // 服务器上有、本地没有的旧邮件（初次同步只拉了最新的一批）：记下来，本轮最后在后台补
+        {
+            let have: HashSet<u32> = local.iter().map(|(u, _)| *u).collect();
+            let pending = self.store.pending_remote_uids(account_id)?;
+            let mut missing: Vec<u32> = remote_uids
+                .iter()
+                .copied()
+                .filter(|u| *u <= last_uid && !have.contains(u) && !pending.contains(u))
+                .collect();
+            // 按设置决定补多少：最近 300 封只靠初次同步，不补；最近 3 个月只补这段时间里的
+            if !missing.is_empty() {
+                match self.store.get_settings()?.sync_range {
+                    SyncRange::Recent => missing.clear(),
+                    SyncRange::Months3 => {
+                        let since = (chrono::Utc::now() - chrono::Duration::days(SYNC_MONTHS3_DAYS)).format("%d-%b-%Y").to_string();
+                        let recent = conn.search_uids_since(&since).await?;
+                        missing.retain(|u| recent.contains(u));
+                    }
+                    SyncRange::All => {}
+                }
+            }
+            if !missing.is_empty() {
+                // 从新到旧补
+                missing.sort_unstable_by(|a, b| b.cmp(a));
+                backfill_out.push((rf.path.clone(), missing));
+            }
+        }
         let mut recent: Vec<u32> = local.iter().filter(|(u, _)| remote_uids.contains(u)).map(|(u, _)| *u).collect();
         let skip = recent.len().saturating_sub(FLAG_REFRESH_WINDOW);
         recent.drain(..skip);

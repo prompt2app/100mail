@@ -541,6 +541,12 @@ impl ImapConn {
         Ok(v)
     }
 
+    /// 服务器上内部日期在 `since`（IMAP 日期格式，如 `14-Sep-2026`）当天及之后的邮件 UID。
+    pub async fn search_uids_since(&mut self, since: &str) -> Result<HashSet<u32>> {
+        let s = self.sess()?;
+        tmo!(OP_TIMEOUT, s.uid_search(format!("SINCE {since}")))
+    }
+
     pub async fn search_all_uids(&mut self) -> Result<HashSet<u32>> {
         let s = self.sess()?;
         tmo!(OP_TIMEOUT, s.uid_search("ALL"))
