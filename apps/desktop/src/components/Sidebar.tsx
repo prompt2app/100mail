@@ -191,6 +191,7 @@ export function Sidebar(props: Props) {
   // 侧栏里隐藏的文件夹不显示（设置 → 通用 → 侧栏 里可以重新显示）
   const others = folders.filter((f) => f.role === "other" && !hidden.has(hiddenFolderKey(f.id)));
   const more = !isCollapsed("more");
+  const moreUnread = others.reduce((n, f) => n + (f.unread || 0), 0);
   // 稍后提醒 / 定时发送有内容时直接显示在「更多」上方，没有就收进「更多」里
   const snoozedDirect = counts.snoozed > 0;
   const scheduledDirect = counts.scheduled > 0;
@@ -345,6 +346,8 @@ export function Sidebar(props: Props) {
         >
           <Icon name="more" size={16} />
           <span className="nav-label">{t("moreFolders")}</span>
+          {/* 收起时显示里面自建文件夹的未读总数（不含废纸篓、垃圾邮件和隐藏的文件夹）；展开后各文件夹自己显示 */}
+          {!more && moreUnread > 0 && <span className="nav-count">{moreUnread}</span>}
         </button>
         {more && (
           <>
@@ -386,6 +389,9 @@ export function Sidebar(props: Props) {
                           {initialOf(acc.displayName || acc.email)}
                         </span>
                         <span className="nav-label">{acc.email}</span>
+                        {closed && list.reduce((n, f) => n + (f.unread || 0), 0) > 0 && (
+                          <span className="nav-count">{list.reduce((n, f) => n + (f.unread || 0), 0)}</span>
+                        )}
                         <Icon name={closed ? "chevronRight" : "chevronDown"} size={12} className="acc-group-chev" />
                       </button>
                       {!closed &&
