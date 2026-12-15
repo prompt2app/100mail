@@ -1,6 +1,7 @@
 // 阅读区工具栏最右侧「⋯ 更多」（round2 第 15 节）：分组菜单 + 二级菜单。
 // 菜单项只负责发出命令 id，实际动作由 Reader 的 runCommand 统一执行（阅读区 + 命令面板共用）。
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useT } from "../context";
 import { folderDisplayName } from "../utils";
 import { useExclusivePopup } from "../popups";
@@ -26,13 +27,23 @@ interface Props {
   onOpenPalette: () => void;
 }
 
-export function ReaderMoreMenu({ summary, folders, inSent, hasMessageId, senderDomain, senderEmail, run, onOpenPalette }: Props) {
+export function ReaderMoreMenu({
+  summary,
+  folders,
+  inSent,
+  hasMessageId,
+  senderDomain,
+  senderEmail,
+  run,
+  onOpenPalette,
+}: Props) {
   const { t } = useT();
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState<SubId | null>(null);
   const [query, setQuery] = useState("");
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const btnRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState({ top: 0, right: 0 });
   const close = () => {
     setOpen(false);
@@ -44,7 +55,9 @@ export function ReaderMoreMenu({ summary, folders, inSent, hasMessageId, senderD
   useEffect(() => {
     if (!open) return;
     const onDown = (e: Event) => {
-      if (!wrapRef.current?.contains(e.target as Node)) close();
+      const n = e.target as Node;
+      if (!wrapRef.current?.contains(n) && !menuRef.current?.contains(n))
+        close();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
@@ -58,9 +71,13 @@ export function ReaderMoreMenu({ summary, folders, inSent, hasMessageId, senderD
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const targets = folders.filter((f) => f.accountId === summary.accountId && f.id !== summary.folderId);
+  const targets = folders.filter(
+    (f) => f.accountId === summary.accountId && f.id !== summary.folderId,
+  );
   const q = query.trim().toLowerCase();
-  const shown = q ? targets.filter((f) => folderDisplayName(f, t).toLowerCase().includes(q)) : targets;
+  const shown = q
+    ? targets.filter((f) => folderDisplayName(f, t).toLowerCase().includes(q))
+    : targets;
 
   const pick = (id: string) => {
     close();
@@ -86,85 +103,198 @@ export function ReaderMoreMenu({ summary, folders, inSent, hasMessageId, senderD
       >
         <Icon name="more" size={16} />
       </button>
-      {open && (
-        <div className="rm-menu" role="menu" style={{ top: pos.top, right: pos.right }}>
-          <Item icon="reply" label={t("toolReply")} onClick={() => pick("reply")} />
-          <Item icon="replyAll" label={t("toolReplyAll")} onClick={() => pick("reply-all")} />
-          {inSent ? (
-            <Item icon="send" label={t("rmResend")} onClick={() => pick("resend")} />
-          ) : (
-            <Item icon="forward" label={t("toolForward")} onClick={() => pick("forward")} />
-          )}
-          <Item icon="clock" label={t("toolSnooze")} onClick={() => pick("snooze")} />
-          <Sep />
-
-          <SubGroup id="block" sub={sub} setSub={setSub} icon="block" label={t("rmBlock")} wide>
-            <SubItem label={t("rmBlockAddress", { addr: senderEmail })} onClick={() => pick("block-address")} />
-            {senderDomain && <SubItem label={t("rmBlockDomain", { domain: `@${senderDomain}` })} onClick={() => pick("block-domain")} />}
-          </SubGroup>
-          <SubGroup id="move" sub={sub} setSub={setSub} icon="folder" label={t("rmMove")} wide>
-            <div className="rm-search">
-              <Icon name="search" size={13} />
-              <input
-                value={query}
-                autoFocus
-                placeholder={t("rmMoveSearch")}
-                aria-label={t("rmMoveSearch")}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && shown[0]) pick(`move:${shown[0].id}`);
-                }}
-              />
-            </div>
-            {shown.length === 0 && <div className="rm-empty">{t("rmNoFolderMatch")}</div>}
-            <div className="rm-scroll">
-              {shown.map((f) => (
-                <SubItem key={f.id} label={folderDisplayName(f, t)} onClick={() => pick(`move:${f.id}`)} />
-              ))}
-            </div>
-          </SubGroup>
-          <Item icon="funnel" label={t("ruleCreate")} onClick={() => pick("create-rule")} />
-          <Item icon="shieldAlert" label={t("rmSpam")} onClick={() => pick("spam")} />
-          <Sep />
-
-          <SubGroup id="print" sub={sub} setSub={setSub} icon="print" label={t("rmPrintDo")}>
-            <SubItem label={t("rmPrintDo")} kbd="⌘P" onClick={() => pick("print")} />
-            <SubItem label={t("rmPrintPdf")} onClick={() => pick("export-pdf")} />
-          </SubGroup>
-          <SubGroup id="copy" sub={sub} setSub={setSub} icon="copy" label={t("rmCopyAs")}>
-            <SubItem label={t("rmCopyMarkdown")} onClick={() => pick("copy-markdown")} />
-            <SubItem label={t("rmCopyText")} onClick={() => pick("copy-text")} />
-            <SubItem
-              label={t("rmCopyLink")}
-              disabled={!hasMessageId}
-              tip={hasMessageId ? undefined : t("rmNoMessageId")}
-              onClick={() => pick("copy-link")}
+      {/* 菜单挂到 body 上：放在工具栏里会被阅读区裁掉，往左弹出的「移动」等二级菜单左半截看不见 */}
+      {open &&
+        createPortal(
+          <div
+            className="rm-menu"
+            role="menu"
+            ref={menuRef}
+            style={{ top: pos.top, right: pos.right }}
+          >
+            <Item
+              icon="reply"
+              label={t("toolReply")}
+              onClick={() => pick("reply")}
             />
-          </SubGroup>
-          <Sep />
+            <Item
+              icon="replyAll"
+              label={t("toolReplyAll")}
+              onClick={() => pick("reply-all")}
+            />
+            {inSent ? (
+              <Item
+                icon="send"
+                label={t("rmResend")}
+                onClick={() => pick("resend")}
+              />
+            ) : (
+              <Item
+                icon="forward"
+                label={t("toolForward")}
+                onClick={() => pick("forward")}
+              />
+            )}
+            <Item
+              icon="clock"
+              label={t("toolSnooze")}
+              onClick={() => pick("snooze")}
+            />
+            <Sep />
 
-          <SubGroup id="export" sub={sub} setSub={setSub} icon="upload" label={t("rmExportTo")}>
-            <SubItem label={t("rmExportEml")} onClick={() => pick("export-eml")} />
-            <SubItem label={t("rmPrintPdf")} onClick={() => pick("export-pdf")} />
-            <SubItem label={t("rmExportHtml")} onClick={() => pick("export-html")} />
-          </SubGroup>
-          <Sep />
+            <SubGroup
+              id="block"
+              sub={sub}
+              setSub={setSub}
+              icon="block"
+              label={t("rmBlock")}
+              wide
+            >
+              <SubItem
+                label={t("rmBlockAddress", { addr: senderEmail })}
+                onClick={() => pick("block-address")}
+              />
+              {senderDomain && (
+                <SubItem
+                  label={t("rmBlockDomain", { domain: `@${senderDomain}` })}
+                  onClick={() => pick("block-domain")}
+                />
+              )}
+            </SubGroup>
+            <SubGroup
+              id="move"
+              sub={sub}
+              setSub={setSub}
+              icon="folder"
+              label={t("rmMove")}
+              wide
+            >
+              <div className="rm-search">
+                <Icon name="search" size={13} />
+                <input
+                  value={query}
+                  autoFocus
+                  placeholder={t("rmMoveSearch")}
+                  aria-label={t("rmMoveSearch")}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && shown[0])
+                      pick(`move:${shown[0].id}`);
+                  }}
+                />
+              </div>
+              {shown.length === 0 && (
+                <div className="rm-empty">{t("rmNoFolderMatch")}</div>
+              )}
+              <div className="rm-scroll">
+                {shown.map((f) => (
+                  <SubItem
+                    key={f.id}
+                    label={folderDisplayName(f, t)}
+                    onClick={() => pick(`move:${f.id}`)}
+                  />
+                ))}
+              </div>
+            </SubGroup>
+            <Item
+              icon="funnel"
+              label={t("ruleCreate")}
+              onClick={() => pick("create-rule")}
+            />
+            <Item
+              icon="shieldAlert"
+              label={t("rmSpam")}
+              onClick={() => pick("spam")}
+            />
+            <Sep />
 
-          <Item
-            icon="list"
-            label={t("rmAllActions")}
-            onClick={() => {
-              close();
-              onOpenPalette();
-            }}
-          />
-        </div>
-      )}
+            <SubGroup
+              id="print"
+              sub={sub}
+              setSub={setSub}
+              icon="print"
+              label={t("rmPrintDo")}
+            >
+              <SubItem
+                label={t("rmPrintDo")}
+                kbd="⌘P"
+                onClick={() => pick("print")}
+              />
+              <SubItem
+                label={t("rmPrintPdf")}
+                onClick={() => pick("export-pdf")}
+              />
+            </SubGroup>
+            <SubGroup
+              id="copy"
+              sub={sub}
+              setSub={setSub}
+              icon="copy"
+              label={t("rmCopyAs")}
+            >
+              <SubItem
+                label={t("rmCopyMarkdown")}
+                onClick={() => pick("copy-markdown")}
+              />
+              <SubItem
+                label={t("rmCopyText")}
+                onClick={() => pick("copy-text")}
+              />
+              <SubItem
+                label={t("rmCopyLink")}
+                disabled={!hasMessageId}
+                tip={hasMessageId ? undefined : t("rmNoMessageId")}
+                onClick={() => pick("copy-link")}
+              />
+            </SubGroup>
+            <Sep />
+
+            <SubGroup
+              id="export"
+              sub={sub}
+              setSub={setSub}
+              icon="upload"
+              label={t("rmExportTo")}
+            >
+              <SubItem
+                label={t("rmExportEml")}
+                onClick={() => pick("export-eml")}
+              />
+              <SubItem
+                label={t("rmPrintPdf")}
+                onClick={() => pick("export-pdf")}
+              />
+              <SubItem
+                label={t("rmExportHtml")}
+                onClick={() => pick("export-html")}
+              />
+            </SubGroup>
+            <Sep />
+
+            <Item
+              icon="list"
+              label={t("rmAllActions")}
+              onClick={() => {
+                close();
+                onOpenPalette();
+              }}
+            />
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
 
-function Item({ icon, label, onClick }: { icon: IconName; label: string; onClick: () => void }) {
+function Item({
+  icon,
+  label,
+  onClick,
+}: {
+  icon: IconName;
+  label: string;
+  onClick: () => void;
+}) {
   return (
     <button role="menuitem" className="rm-item" onClick={onClick}>
       <span className="rm-ico">
@@ -206,7 +336,10 @@ function SubGroup({
       onMouseEnter={() => window.clearTimeout(timer.current)}
       onMouseLeave={() => {
         window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => setSub((cur) => (cur === id ? null : cur)), 500);
+        timer.current = window.setTimeout(
+          () => setSub((cur) => (cur === id ? null : cur)),
+          500,
+        );
       }}
     >
       <button
@@ -246,7 +379,13 @@ function SubItem({
   onClick: () => void;
 }) {
   return (
-    <button role="menuitem" className="rm-subitem" disabled={disabled} onClick={onClick} {...(tip ? tipAttrs(tip) : {})}>
+    <button
+      role="menuitem"
+      className="rm-subitem"
+      disabled={disabled}
+      onClick={onClick}
+      {...(tip ? tipAttrs(tip) : {})}
+    >
       <span className="rm-label">{label}</span>
       {kbd && <kbd>{keysLabel(kbd)}</kbd>}
     </button>

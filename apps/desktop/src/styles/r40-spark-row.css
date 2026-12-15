@@ -286,6 +286,28 @@
   font-size: var(--fs-cap);
   color: var(--danger);
 }
+.nf-desc {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.nf-actions .btn.danger {
+  background: #e5484d;
+  border-color: #e5484d;
+  color: #ffffff;
+  box-shadow: none;
+}
+.nf-actions .btn.danger:hover:not(:disabled) {
+  background: #cf3a3f;
+  border-color: #cf3a3f;
+}
+.nf-actions .btn.danger:disabled {
+  opacity: 0.5;
+}
+.r2-ctx-item.danger {
+  color: var(--danger);
+}
 .nf-actions {
   display: flex;
   justify-content: flex-end;

@@ -699,6 +699,18 @@ impl ImapConn {
         tmo!(OP_TIMEOUT, s.create(path))
     }
 
+    /// 删除文件夹（里面的邮件随之删除）。
+    pub async fn delete_mailbox(&mut self, path: &str) -> Result<()> {
+        let s = self.sess()?;
+        tmo!(OP_TIMEOUT, s.delete(path))
+    }
+
+    /// 取消订阅文件夹。失败不致命，由调用方忽略。
+    pub async fn unsubscribe(&mut self, path: &str) -> Result<()> {
+        let s = self.sess()?;
+        tmo!(OP_TIMEOUT, s.unsubscribe(path))
+    }
+
     /// 订阅文件夹（让网页端和手机端可见）。失败不致命，由调用方忽略。
     pub async fn subscribe(&mut self, path: &str) -> Result<()> {
         let s = self.sess()?;

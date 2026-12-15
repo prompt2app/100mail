@@ -4,6 +4,7 @@ import type { Account, BlockAction, BlockImportResult, BlockLogEntry, BlockRule,
 import { useT } from "../context";
 import { formatDateTime } from "../utils";
 import { Icon } from "./Icon";
+import { tipAttrs } from "./Tooltip";
 
 interface Props {
   accounts: Account[];
@@ -222,8 +223,8 @@ export function BlocklistTab({ accounts, settings, onSettings, onRefreshLists, o
                   {r.lastHitAt ? ` · ${t("lastHit", { d: formatDateTime(r.lastHitAt, lang) })}` : ""}
                 </div>
               </div>
-              <button className="btn small ghost" onClick={() => void remove(r.id)}>
-                {t("delete")}
+              <button className="icon-btn bl-del" aria-label={t("delete")} {...tipAttrs(t("delete"))} onClick={() => void remove(r.id)}>
+                <Icon name="trash" size={15} />
               </button>
             </div>
           ))}
@@ -256,8 +257,8 @@ export function BlocklistTab({ accounts, settings, onSettings, onRefreshLists, o
                 <div className="bl-subject">{e.subject || t("noSubject")}</div>
               </div>
               {e.action !== "delete" && !e.restored && (
-                <button className="btn small" title={t("restoreAndUnblock")} onClick={() => void restore(e)}>
-                  {t("restore")}
+                <button className="icon-btn bl-edit" aria-label={t("restore")} {...tipAttrs(t("restoreAndUnblock"))} onClick={() => void restore(e)}>
+                  <Icon name="undo" size={15} />
                 </button>
               )}
             </div>

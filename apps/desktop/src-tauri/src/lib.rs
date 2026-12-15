@@ -141,6 +141,7 @@ pub fn run() {
             commands::list_accounts,
             commands::list_folders,
             commands::create_folder,
+            commands::delete_folder,
             commands::list_contacts,
             commands::check_update,
             commands::delete_contact,

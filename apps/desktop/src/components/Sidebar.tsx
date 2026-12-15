@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useExclusivePopup } from "../popups";
-import type { Account, Folder, FolderRole, MailboxRef } from "../types";
+import { hiddenFolderKey, type Account, type Folder, type FolderRole, type MailboxRef, type NavItemKey } from "../types";
 import { useT } from "../context";
 import { Icon, type IconName } from "./Icon";
 import { NewFolderDialog } from "./NewFolderDialog";
+import { DeleteFolderDialog } from "./DeleteFolderDialog";
 import { tipAttrs } from "./Tooltip";
 
 export function mailboxKey(m: MailboxRef): string {
@@ -62,6 +63,14 @@ interface Props {
   syncing: boolean;
   dark: boolean;
   onToggleTheme: () => void;
+  /** 侧栏里隐藏的固定项 */
+  hiddenNav?: string[];
+  /** 右键「在侧栏隐藏」 */
+  onHideNav?: (key: string, name: string) => void;
+  /** 「更多」右键「显示隐藏的项目」：全部恢复显示 */
+  onShowHidden?: () => void;
+  /** 删除了自建文件夹 */
+  onFolderDeleted?: (f: Folder) => void;
 }
 
 type CatKey = "inbox" | "pinned" | "drafts" | "sent" | "archive";
@@ -75,7 +84,27 @@ export function Sidebar(props: Props) {
   // 只有一个账号时，类别下不展开账号子项，也不显示折叠箭头
   const multi = accounts.length > 1;
   // 右键菜单：账号行 = 收取该账号；其它位置 = 收取全部账号
-  const [ctx, setCtx] = useState<{ x: number; y: number; accountId?: string } | null>(null);
+  const [ctx, setCtx] = useState<{ x: number; y: number; accountId?: string; nav?: { key: string; name: string }; folder?: Folder; moreHead?: boolean } | null>(null);
+  const [delFolder, setDelFolder] = useState<Folder | null>(null);
+  /** 自建文件夹的右键菜单：多一项「删除文件夹…」，新建也建在同一个账号下 */
+  const folderCtx = (f: Folder) => (e: ReactMouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setCtx({ x: e.clientX, y: e.clientY, accountId: f.accountId, folder: f, nav: { key: hiddenFolderKey(f.id), name: f.name } });
+  };
+  const hidden = new Set(props.hiddenNav ?? []);
+  const shown = (k: NavItemKey) => !hidden.has(k);
+  // 还在的隐藏项数（已删除的文件夹不算）
+  const hiddenCount = [...hidden].filter((k) => !k.startsWith("folder:") || folders.some((f) => hiddenFolderKey(f.id) === k)).length;
+  /** 固定项的右键菜单：多一项「在侧栏隐藏」 */
+  const navCtx = (key: NavItemKey, name: string) =>
+    props.onHideNav
+      ? (e: ReactMouseEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCtx({ x: e.clientX, y: e.clientY, nav: { key, name } });
+        }
+      : undefined;
   // 新建文件夹弹窗：undefined = 关闭；"" = 打开、未指定账号（多账号时在弹窗里选）
   const [newFolderFor, setNewFolderFor] = useState<string | undefined>(undefined);
   const openCtx = (e: ReactMouseEvent, accountId?: string) => {
@@ -159,7 +188,8 @@ export function Sidebar(props: Props) {
     [folders, t],
   );
 
-  const others = folders.filter((f) => f.role === "other");
+  // 侧栏里隐藏的文件夹不显示（设置 → 通用 → 侧栏 里可以重新显示）
+  const others = folders.filter((f) => f.role === "other" && !hidden.has(hiddenFolderKey(f.id)));
   const more = !isCollapsed("more");
   // 稍后提醒 / 定时发送有内容时直接显示在「更多」上方，没有就收进「更多」里
   const snoozedDirect = counts.snoozed > 0;
@@ -236,8 +266,17 @@ export function Sidebar(props: Props) {
           onFetch={() => props.onSyncAccount(ctx.accountId)}
           onSettings={props.onSettings}
           onNewFolder={accounts.length ? () => setNewFolderFor(ctx.accountId ?? (multi ? "" : accounts[0].id)) : undefined}
+          hideLabel={ctx.nav ? `${t("hideFromSidebar")}「${ctx.nav.name}」` : undefined}
+          onHideItem={ctx.nav && props.onHideNav ? () => props.onHideNav!(ctx.nav!.key, ctx.nav!.name) : undefined}
+          onDeleteFolder={ctx.folder ? () => setDelFolder(ctx.folder!) : undefined}
+          showHiddenLabel={t("showHiddenItems", { n: hiddenCount })}
+          onShowHidden={ctx.moreHead && props.onShowHidden ? props.onShowHidden : undefined}
+          showHiddenDisabled={hiddenCount === 0}
           onClose={() => setCtx(null)}
         />
+      )}
+      {delFolder && (
+        <DeleteFolderDialog folder={delFolder} onDone={() => props.onFolderDeleted?.(delFolder)} onClose={() => setDelFolder(null)} />
       )}
       {newFolderFor !== undefined && (
         <NewFolderDialog
@@ -294,22 +333,39 @@ export function Sidebar(props: Props) {
         {scheduledDirect && (
           <NavRow active={mailbox.kind === "scheduled"} icon="calendar" label={t("scheduled")} count={counts.scheduled} onClick={() => onSelect({ kind: "scheduled" })} />
         )}
-        <button className="nav-row more-head" onClick={() => toggle("more")} aria-expanded={more}>
+        <button
+          className="nav-row more-head"
+          onClick={() => toggle("more")}
+          aria-expanded={more}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setCtx({ x: e.clientX, y: e.clientY, moreHead: true });
+          }}
+        >
           <Icon name="more" size={16} />
           <span className="nav-label">{t("moreFolders")}</span>
         </button>
         {more && (
           <>
-            {!snoozedDirect && (
-              <NavRow sub active={mailbox.kind === "snoozed"} icon="clock" label={t("snoozed")} onClick={() => onSelect({ kind: "snoozed" })} />
+            {!snoozedDirect && shown("snoozed") && (
+              <NavRow sub active={mailbox.kind === "snoozed"} icon="clock" label={t("snoozed")} onClick={() => onSelect({ kind: "snoozed" })} onContextMenu={navCtx("snoozed", t("snoozed"))} />
             )}
-            <NavRow sub active={mailbox.kind === "flagged"} icon="star" label={t("flagged")} onClick={() => onSelect({ kind: "flagged" })} />
-            {!scheduledDirect && (
-              <NavRow sub active={mailbox.kind === "scheduled"} icon="calendar" label={t("scheduled")} onClick={() => onSelect({ kind: "scheduled" })} />
+            {shown("flagged") && (
+              <NavRow sub active={mailbox.kind === "flagged"} icon="star" label={t("flagged")} onClick={() => onSelect({ kind: "flagged" })} onContextMenu={navCtx("flagged", t("flagged"))} />
             )}
-            <NavRow sub active={sameMailbox(mailbox, { kind: "role", role: "trash" })} icon="trash" label={t("trash")} onClick={() => onSelect({ kind: "role", role: "trash" })} />
-            <NavRow sub active={sameMailbox(mailbox, { kind: "role", role: "junk" })} icon="junk" label={t("junk")} onClick={() => onSelect({ kind: "role", role: "junk" })} />
-            {props.onContacts && <NavRow sub active={!!props.contactsActive} icon="user" label={t("contacts")} onClick={props.onContacts} />}
+            {!scheduledDirect && shown("scheduled") && (
+              <NavRow sub active={mailbox.kind === "scheduled"} icon="calendar" label={t("scheduled")} onClick={() => onSelect({ kind: "scheduled" })} onContextMenu={navCtx("scheduled", t("scheduled"))} />
+            )}
+            {shown("trash") && (
+              <NavRow sub active={sameMailbox(mailbox, { kind: "role", role: "trash" })} icon="trash" label={t("trash")} onClick={() => onSelect({ kind: "role", role: "trash" })} onContextMenu={navCtx("trash", t("trash"))} />
+            )}
+            {shown("junk") && (
+              <NavRow sub active={sameMailbox(mailbox, { kind: "role", role: "junk" })} icon="junk" label={t("junk")} onClick={() => onSelect({ kind: "role", role: "junk" })} onContextMenu={navCtx("junk", t("junk"))} />
+            )}
+            {props.onContacts && shown("contacts") && (
+              <NavRow sub active={!!props.contactsActive} icon="user" label={t("contacts")} onClick={props.onContacts} onContextMenu={navCtx("contacts", t("contacts"))} />
+            )}
             {/* 第 43 节第 4 条：多账号时自定义文件夹按账号分组（可折叠小标题 = 账号圆点 + 邮箱）；单账号不显示标题，平铺 */}
             {multi
               ? accounts.map((acc) => {
@@ -344,6 +400,7 @@ export function Sidebar(props: Props) {
                             label={f.name}
                             count={f.unread || undefined}
                             onClick={() => onSelect({ kind: "folder", folderId: f.id })}
+                            onContextMenu={folderCtx(f)}
                           />
                         ))}
                     </div>
@@ -363,12 +420,10 @@ export function Sidebar(props: Props) {
                       {...tipAttrs(acc?.email ?? f.name)}
                       count={f.unread || undefined}
                       onClick={() => onSelect({ kind: "folder", folderId: f.id })}
+                      onContextMenu={folderCtx(f)}
                     />
                   );
                 })}
-            {accounts.length > 0 && (
-              <NavRow sub active={false} icon="folderPlus" label={t("newFolder")} onClick={() => setNewFolderFor(multi ? "" : accounts[0].id)} />
-            )}
           </>
         )}
       </div>
@@ -429,7 +484,24 @@ function NavRow(props: {
   );
 }
 
-function SideMenu(props: { x: number; y: number; label: string; onFetch: () => void; onSettings: () => void; onNewFolder?: () => void; onClose: () => void }) {
+function SideMenu(props: {
+  x: number;
+  y: number;
+  label: string;
+  onFetch: () => void;
+  onSettings: () => void;
+  onNewFolder?: () => void;
+  /** 固定项上右键：「在侧栏隐藏「xx」」 */
+  hideLabel?: string;
+  onHideItem?: () => void;
+  /** 自建文件夹上右键：「删除文件夹…」 */
+  onDeleteFolder?: () => void;
+  /** 「更多」上右键：「显示隐藏的项目」 */
+  showHiddenLabel?: string;
+  onShowHidden?: () => void;
+  showHiddenDisabled?: boolean;
+  onClose: () => void;
+}) {
   const { t } = useT();
   const { onClose } = props;
   useExclusivePopup(true, onClose);
@@ -449,14 +521,48 @@ function SideMenu(props: { x: number; y: number; label: string; onFetch: () => v
     onClose();
     fn();
   };
+  // 靠近窗口底部/右边右键时，菜单往上/往左摆，整块留在窗口里（否则下面几项被窗口边缘遮住）
+  const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: props.x, top: props.y });
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const width = el.offsetWidth;
+    const height = el.offsetHeight;
+    const m = 8;
+    const top = props.y + height + m > window.innerHeight ? Math.max(m, props.y - height) : props.y;
+    const left = props.x + width + m > window.innerWidth ? Math.max(m, window.innerWidth - width - m) : props.x;
+    setPos({ left, top });
+  }, [props.x, props.y]);
   return createPortal(
-    <div className="popover ctx-menu side-ctx" style={{ left: props.x, top: props.y }} role="menu" onClick={(e) => e.stopPropagation()}>
+    <div ref={box} className="popover ctx-menu side-ctx" style={pos} role="menu" onClick={(e) => e.stopPropagation()}>
+      {props.onShowHidden && (
+        <>
+          <button role="menuitem" className="r2-ctx-item" disabled={props.showHiddenDisabled} onClick={() => run(props.onShowHidden!)}>
+            <Icon name="eye" size={14} /> {props.showHiddenLabel}
+          </button>
+          <div className="r2-ctx-sep" />
+        </>
+      )}
+      {props.onHideItem && (
+        <>
+          <button role="menuitem" className="r2-ctx-item" onClick={() => run(props.onHideItem!)}>
+            <Icon name="eyeOff" size={14} /> {props.hideLabel}
+          </button>
+          <div className="r2-ctx-sep" />
+        </>
+      )}
       <button role="menuitem" className="r2-ctx-item" onClick={() => run(props.onFetch)}>
         <Icon name="sync" size={14} /> {props.label}
       </button>
       {props.onNewFolder && (
         <button role="menuitem" className="r2-ctx-item" onClick={() => run(props.onNewFolder!)}>
           <Icon name="folderPlus" size={14} /> {t("newFolder")}…
+        </button>
+      )}
+      {props.onDeleteFolder && (
+        <button role="menuitem" className="r2-ctx-item danger" onClick={() => run(props.onDeleteFolder!)}>
+          <Icon name="trash" size={14} /> {t("deleteFolderMenu")}
         </button>
       )}
       <div className="r2-ctx-sep" />

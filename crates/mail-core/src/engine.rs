@@ -1059,20 +1059,23 @@ impl Engine {
             first_sync = true;
         }
         let mut from = if last_uid == 0 { info.uidnext.saturating_sub(INITIAL_WINDOW).max(1) } else { last_uid + 1 };
-        // 收件箱：按序号核对最后 30 封。QQ 偶尔 UID FETCH n:* 看不到刚到的新邮件（EXISTS 已经加 1），
+        // 每个文件夹都按序号核对最后 30 封。QQ 偶尔 UID FETCH n:* 看不到刚到的新邮件（EXISTS 已经加 1），
+        // 别的客户端或收件规则移进来的邮件也一样（规则移到「通知」后这个文件夹一直拉不到，只有收件箱核对过）。
         // 序号能拿到它的 UID，后面按 UID 单独拉。只取比游标大的，避免把本地刚移走、服务器还没移完的邮件拉回来。
         let mut extra_uids: Option<Vec<u32>> = None;
-        if rf.role == FolderRole::Inbox && last_uid > 0 && info.exists > 0 {
+        if info.exists > 0 {
             match conn.recent_uids_by_seq(info.exists, 30).await {
                 Ok(uids) => {
                     let mut missing: Vec<u32> = uids.into_iter().filter(|u| *u > last_uid).collect();
                     missing.sort_unstable();
                     if !missing.is_empty() {
-                        tracing::info!("收件箱按序号发现新邮件 UID {:?}（游标 {last_uid}，服务器报 UIDNEXT {}）", missing, info.uidnext);
+                        if last_uid > 0 {
+                            tracing::info!("[{}] 按序号发现新邮件 UID {:?}（游标 {last_uid}，服务器报 UIDNEXT {}）", rf.name, missing, info.uidnext);
+                        }
                         extra_uids = Some(missing);
                     }
                 }
-                Err(e) => tracing::warn!("按序号核对收件箱失败：{e}"),
+                Err(e) => tracing::warn!("[{}] 按序号核对新邮件失败：{e}", rf.name),
             }
         }
         // 新邮件的黑名单拦截只在收件箱进行：Gmail 的 All Mail / 标签文件夹里是同一封邮件的另一份 UID，
@@ -3291,6 +3294,45 @@ impl Engine {
         tracing::info!("[{}] 新建文件夹 {name}（{path}）", acc.email);
         self.sink.emit(Event::Changed(ChangedEvent { account_id: account_id.into(), folder_ids: vec![folder.id.clone()] }));
         Ok(folder)
+    }
+
+    /// 删除用户自建的文件夹（侧栏文件夹右键「删除文件夹」）：服务器上删除（里面的邮件一起删），再删本地记录。
+    /// 系统文件夹（收件箱、已发送等）不能删；还有规则会把邮件移到这里时不删，先让用户改规则。
+    pub async fn delete_folder(&self, folder_id: &str) -> Result<()> {
+        let row = self.store.get_folder(folder_id)?.ok_or_else(|| Error::msg("找不到这个文件夹，可能已被删除"))?;
+        let folder = row.folder;
+        if folder.role != FolderRole::Other {
+            return Err(Error::msg("系统文件夹不能删除"));
+        }
+        let used = self
+            .store
+            .list_mail_rules()?
+            .into_iter()
+            .filter(|r| matches!(&r.action, RuleAction::Folder { path } if *path == folder.path))
+            .filter(|r| r.account_id.as_deref().is_none_or(|a| a == folder.account_id))
+            .count();
+        if used > 0 {
+            return Err(Error::msg(format!(
+                "有 {used} 条规则会把邮件移到「{}」，请先在 设置 → 规则 里删除或修改这些规则",
+                folder.name
+            )));
+        }
+        let acc = self.store.get_account(&folder.account_id)?.ok_or_else(|| Error::msg("找不到这个账号，可能已被删除"))?;
+        let cred = self.credential(&acc).await?;
+        let mut conn = ImapConn::connect_auth(&acc.imap, &acc.username, &cred).await?;
+        let remote = conn.list_folders().await?;
+        if remote.iter().any(|f| f.path == folder.path) {
+            let _ = conn.unsubscribe(&folder.path).await;
+            if let Err(e) = conn.delete_mailbox(&folder.path).await {
+                conn.logout().await;
+                return Err(Error::msg(format!("在 {} 里删除文件夹失败：{e}", acc.email)));
+            }
+        }
+        conn.logout().await;
+        self.store.delete_folder(folder_id)?;
+        tracing::info!("[{}] 删除文件夹 {}（{}）", acc.email, folder.name, folder.path);
+        self.sink.emit(Event::Changed(ChangedEvent { account_id: acc.id.clone(), folder_ids: vec![folder_id.into()] }));
+        Ok(())
     }
 
     /// 确保服务器上有这个文件夹：本地已有则直接返回，否则问服务器，没有就创建并订阅。

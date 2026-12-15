@@ -3546,3 +3546,43 @@ kbd {
 .vlist .hover-btn.tri:hover .tri-dot {
   background: #ffffff;
 }
+
+/* 屏蔽列表 / 收件规则每条右边的编辑、删除：小图标，删除悬停变红 */
+.bl-rule .icon-btn.bl-edit,
+.bl-rule .icon-btn.bl-del {
+  width: calc(28px * var(--ui-scale));
+  height: calc(28px * var(--ui-scale));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-3, var(--text-2));
+}
+/* 行里各项之间有 10~12px 间距，图标按钮自己还有留白，看起来太散：相邻的开关/图标收紧一些 */
+.bl-rule .icon-btn + .icon-btn {
+  margin-left: -8px;
+}
+.bl-rule .rule-switch + .icon-btn {
+  margin-left: -2px;
+}
+/* 收件规则的启用开关小一号 */
+.settings .bl-rule .rule-switch {
+  width: 30px;
+  height: 17px;
+}
+.settings .bl-rule .rule-switch-knob {
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+}
+.settings .bl-rule .rule-switch.on .rule-switch-knob {
+  transform: translateX(13px);
+}
+.bl-rule .icon-btn.bl-edit:hover {
+  color: var(--accent);
+  background: var(--hover);
+}
+.bl-rule .icon-btn.bl-del:hover {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}

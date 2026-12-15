@@ -73,6 +73,7 @@ export const removeAccount = (accountId: Id) => call<void>("remove_account", { a
 export const listAccounts = () => call<Account[]>("list_accounts");
 export const listFolders = (accountId?: Id) => call<Folder[]>("list_folders", { accountId });
 export const createFolder = (accountId: Id, name: string) => call<Folder>("create_folder", { accountId, name });
+export const deleteFolder = (folderId: Id) => call<void>("delete_folder", { folderId });
 export const syncNow = (accountId?: Id) => call<void>("sync_now", { accountId });
 
 // ---------------------------------------------------------------------------

@@ -368,6 +368,17 @@ impl Store {
         })
     }
 
+    /// 删除一个文件夹（及其邮件）的本地记录。
+    pub fn delete_folder(&self, folder_id: &str) -> Result<()> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction()?;
+        tx.execute("DELETE FROM fts WHERE message_id IN (SELECT id FROM messages WHERE folder_id = ?1)", params![folder_id])?;
+        tx.execute("DELETE FROM messages WHERE folder_id = ?1", params![folder_id])?;
+        tx.execute("DELETE FROM folders WHERE id = ?1", params![folder_id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// 删除服务器上已不存在的文件夹（及其邮件）。
     pub fn retain_folders(&self, account_id: &str, keep_paths: &[String]) -> Result<()> {
         let mut c = self.conn.lock().unwrap();

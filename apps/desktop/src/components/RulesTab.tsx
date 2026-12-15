@@ -6,6 +6,8 @@ import type { Account, Folder, MailRule } from "../types";
 import { useT } from "../context";
 import { describeRule } from "../rules";
 import { RuleDialog } from "./RuleDialog";
+import { Icon } from "./Icon";
+import { tipAttrs } from "./Tooltip";
 
 interface Props {
   accounts: Account[];
@@ -89,11 +91,11 @@ export function RulesTab({ accounts, onError, onSuccess }: Props) {
               >
                 <span className="rule-switch-knob" />
               </button>
-              <button className="btn small ghost" onClick={() => setEditing(r)}>
-                {t("ruleEdit")}
+              <button className="icon-btn bl-edit" aria-label={t("ruleEdit")} {...tipAttrs(t("ruleEdit"))} onClick={() => setEditing(r)}>
+                <Icon name="compose" size={15} />
               </button>
-              <button className="btn small ghost" onClick={() => void remove(r)}>
-                {t("ruleDelete")}
+              <button className="icon-btn bl-del" aria-label={t("ruleDelete")} {...tipAttrs(t("ruleDelete"))} onClick={() => void remove(r)}>
+                <Icon name="trash" size={15} />
               </button>
             </div>
           ))}

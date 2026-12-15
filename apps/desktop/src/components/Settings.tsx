@@ -2,6 +2,7 @@ import { KEY_ACTIONS, KEYMAP_EVENT, isCustom, keyLabel, keysFor, resetAll, reset
 import { plainToSignature, signatureToPlain } from "../signature";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Account, Settings } from "../types";
+import { NAV_ITEM_KEYS, hiddenFolderKey, type Folder } from "../types";
 import { useT } from "../context";
 import type { TranslationKey } from "../i18n";
 import { ensureNotificationPermission, getAutostart, openLink, setAutostart, removeAccount, setAccountEnabled, updateAccount } from "../api";
@@ -18,6 +19,8 @@ type Tab = "accounts" | "general" | "blocklist" | "rules" | "agents" | "shortcut
 
 interface Props {
   accounts: Account[];
+  /** 文件夹（「侧栏」里列出隐藏了的文件夹，可以重新显示） */
+  folders?: Folder[];
   settings: Settings;
   onSettings: (s: Settings) => void;
   onAccountsChanged: () => void;
@@ -85,7 +88,7 @@ export function SettingsPanel(props: Props) {
         </header>
         <div className="settings-body">
           {tab === "accounts" && <AccountsTab {...props} />}
-          {tab === "general" && <GeneralTab settings={props.settings} onChange={props.onSettings} />}
+          {tab === "general" && <GeneralTab settings={props.settings} onChange={props.onSettings} folders={props.folders ?? []} accounts={props.accounts} />}
           {tab === "blocklist" && (
             <BlocklistTab
               accounts={props.accounts}
@@ -272,7 +275,7 @@ function AccountEditor({ account, onSaved, onError, onCancel }: { account: Accou
   );
 }
 
-function GeneralTab({ settings, onChange }: { settings: Settings; onChange: (s: Settings) => void }) {
+function GeneralTab({ settings, onChange, folders, accounts }: { settings: Settings; onChange: (s: Settings) => void; folders: Folder[]; accounts: Account[] }) {
   const { t } = useT();
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onChange({ ...settings, [k]: v });
 
@@ -389,6 +392,36 @@ function GeneralTab({ settings, onChange }: { settings: Settings; onChange: (s: 
         <Row label={t("autoCheckUpdateLabel")} hint={t("autoCheckUpdateHint")}>
           <Toggle on={settings.autoCheckUpdate !== false} onChange={(v) => set("autoCheckUpdate", v)} />
         </Row>
+      </Group>
+
+      <Group title={t("setGroupSidebar")}>
+        <Row label={t("sidebarItemsLabel")} hint={t("sidebarItemsHint")}>
+          <span />
+        </Row>
+        {NAV_ITEM_KEYS.map((k) => {
+          const hidden = settings.hiddenNav ?? [];
+          const label = { snoozed: t("snoozed"), flagged: t("flagged"), scheduled: t("scheduled"), trash: t("trash"), junk: t("junk"), contacts: t("contacts") }[k];
+          return (
+            <Row key={k} label={label}>
+              <Toggle
+                on={!hidden.includes(k)}
+                onChange={(v) => set("hiddenNav", v ? hidden.filter((x) => x !== k) : [...hidden, k])}
+              />
+            </Row>
+          );
+        })}
+        {folders
+          .filter((f) => (settings.hiddenNav ?? []).includes(hiddenFolderKey(f.id)))
+          .map((f) => {
+            const hidden = settings.hiddenNav ?? [];
+            const key = hiddenFolderKey(f.id);
+            const acc = accounts.length > 1 ? accounts.find((a) => a.id === f.accountId)?.email : undefined;
+            return (
+              <Row key={key} label={f.name} hint={acc}>
+                <Toggle on={false} onChange={() => set("hiddenNav", hidden.filter((x) => x !== key))} />
+              </Row>
+            );
+          })}
       </Group>
     </div>
   );

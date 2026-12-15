@@ -19,6 +19,7 @@ import type {
   Settings,
   BlockScope,
 } from "./types";
+import { hiddenFolderKey } from "./types";
 import { I18nProvider, ToastProvider, useT, useToast } from "./context";
 import type { TranslationKey } from "./i18n";
 import { Sidebar } from "./components/Sidebar";
@@ -319,11 +320,11 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
     [qMailbox, search, unreadOnly, settings.threaded],
   );
 
-  const refreshList = useCallback(async () => {
+  const refreshList = useCallback(async (): Promise<MessageSummary[] | undefined> => {
     if (mailbox.kind === "scheduled") {
       setList({ items: [], total: 0, loaded: true });
       setMsgTotal(0);
-      return;
+      return [];
     }
     const seq = ++reqSeq.current;
     try {
@@ -350,6 +351,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
         return next.size === prev.size ? prev : next;
       });
       setActiveSummary((prev) => (prev ? res.items.find((x) => x.id === prev.id) ?? prev : prev));
+      return res.items;
     } catch (e) {
       if (seq === reqSeq.current) {
         setList((l) => ({ ...l, loaded: true }));
@@ -652,6 +654,27 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   const doBlock = (items: MessageSummary[], scope?: BlockScope) => {
     if (!items.length) return;
     setBlockReq({ ids: items.map((x) => x.id), accountId: items[0].accountId, from: addressLabel(items[0].from), initialScope: scope });
+  };
+
+  /** 新建规则并处理了已收到的邮件后刷新列表：正在看的邮件被规则移走时，像归档一样打开下一封，
+   *  否则阅读区还停在已经不在这里的邮件上，会提示「邮件不存在或已删除」。 */
+  const refreshAfterRule = async () => {
+    const before = listRef.current.items;
+    const cur = activeId;
+    const items = await refreshList();
+    if (!items || !cur || items.some((x) => x.id === cur)) return;
+    const idx = before.findIndex((x) => x.id === cur);
+    const still = new Set(items.map((x) => x.id));
+    const next =
+      idx < 0
+        ? undefined
+        : before.slice(idx + 1).find((x) => still.has(x.id)) ?? before.slice(0, idx).reverse().find((x) => still.has(x.id));
+    const target = next && items.find((x) => x.id === next.id);
+    if (target) openMessage(target);
+    else {
+      setActiveId(undefined);
+      setActiveSummary(undefined);
+    }
   };
 
   const afterBlock = (ids: Id[]) => {
@@ -1827,6 +1850,25 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
           syncing={syncingNow}
           dark={isDarkNow}
           onToggleTheme={toggleTheme}
+          hiddenNav={settings.hiddenNav}
+          onShowHidden={() => {
+            onSettings({ ...settings, hiddenNav: [] });
+            toast.push(t("showHiddenDone"), "success", undefined, 2200);
+          }}
+          onFolderDeleted={(f) => {
+            toast.push(t("deleteFolderDone", { name: f.name }), "success", undefined, 2600);
+            if (mailbox.kind === "folder" && mailbox.folderId === f.id) {
+              setMailbox({ kind: "role", role: "inbox" });
+              setActiveId(undefined);
+              setActiveSummary(undefined);
+            }
+            void refreshFolders();
+          }}
+          onHideNav={(key, name) => {
+            const cur = settings.hiddenNav ?? [];
+            if (!cur.includes(key)) onSettings({ ...settings, hiddenNav: [...cur, key] });
+            toast.push(t("hiddenFromSidebar", { name }), "info", undefined, 3200);
+          }}
         />
 
         {contactsOpen ? (
@@ -1979,12 +2021,13 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
         <RuleDialog
           req={ruleReq}
           accounts={activeAccounts}
-          folders={folders}
+          // 侧栏里隐藏了的文件夹，新建规则时也不列出来
+          folders={folders.filter((f) => !(settings.hiddenNav ?? []).includes(hiddenFolderKey(f.id)))}
           onClose={() => setRuleReq(null)}
           onDone={() => {
             setRuleReq(null);
             void refreshFolders();
-            void refreshList();
+            void refreshAfterRule();
           }}
           onError={(m) => toast.push(m, "error")}
           onSuccess={(m) => toast.push(m, "success", undefined, 2600)}
@@ -2049,6 +2092,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
       {settingsOpen && (
         <SettingsPanel
           accounts={accounts}
+          folders={folders}
           settings={settings}
           onSettings={onSettings}
           onRefreshLists={() => {

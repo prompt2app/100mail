@@ -241,6 +241,12 @@ pub async fn create_folder(state: State<'_, AppState>, account_id: String, name:
     engine(&state).create_folder(&account_id, &name).await.map_err(err)
 }
 
+/// 删除用户自建的文件夹（侧栏文件夹右键）
+#[tauri::command]
+pub async fn delete_folder(state: State<'_, AppState>, folder_id: String) -> CmdResult<()> {
+    engine(&state).delete_folder(&folder_id).await.map_err(err)
+}
+
 #[tauri::command]
 pub async fn sync_now(state: State<'_, AppState>, account_id: Option<String>) -> CmdResult<()> {
     engine(&state).sync_now(account_id.as_deref());

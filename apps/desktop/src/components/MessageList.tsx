@@ -810,6 +810,13 @@ function RowMenu({
           <button role="menuitem" className="r2-ctx-item" onClick={() => run(() => actions.toggleStar(m))}>
             {m.flagged ? t("toolUnstar") : t("toolStar")}
           </button>
+          <button
+            role="menuitem"
+            className="r2-ctx-item"
+            onClick={() => run(() => window.dispatchEvent(new CustomEvent<MessageSummary>("mail:create-rule", { detail: m })))}
+          >
+            {t("ruleCreate")}
+          </button>
           <div className="r2-ctx-sep" />
           <button role="menuitem" className="danger" onClick={() => run(() => actions.block(m))}>
             {t("blockSender")}

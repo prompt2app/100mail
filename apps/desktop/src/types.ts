@@ -289,7 +289,15 @@ export interface Settings {
   autoCheckUpdate?: boolean;
   /** 同步多少邮件：最近 300 封 / 最近 3 个月 / 全部（默认全部，超出 300 封的在后台慢慢补） */
   syncRange?: "recent" | "months3" | "all";
+  /** 侧栏里隐藏的固定项（右键隐藏、设置 → 通用 → 侧栏 里再打开） */
+  /** 值是 NavItemKey，或 `folder:<文件夹 id>`（隐藏同步下来的文件夹） */
+  hiddenNav?: string[];
 }
+
+/** 侧栏「更多」里可以隐藏的固定项 */
+export type NavItemKey = "snoozed" | "flagged" | "scheduled" | "trash" | "junk" | "contacts";
+export const hiddenFolderKey = (folderId: string) => `folder:${folderId}`;
+export const NAV_ITEM_KEYS: NavItemKey[] = ["snoozed", "flagged", "scheduled", "trash", "junk", "contacts"];
 
 // ---- 事件载荷 ----
 export interface ChangedPayload {

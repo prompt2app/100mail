@@ -14,6 +14,7 @@ permissions = [
   "allow-list-accounts",
   "allow-list-folders",
   "allow-create-folder",
+  "allow-delete-folder",
   "allow-list-contacts",
   "allow-check-update",
   "allow-delete-contact",

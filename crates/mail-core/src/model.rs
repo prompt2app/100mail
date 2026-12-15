@@ -509,6 +509,8 @@ pub struct Settings {
     pub auto_check_update: bool,
     /// 同步多少邮件（默认全部，在后台补齐）。
     pub sync_range: SyncRange,
+    /// 侧栏里隐藏的固定项（右键隐藏、设置里再打开）：snoozed / flagged / scheduled / trash / junk / contacts。
+    pub hidden_nav: Vec<String>,
 }
 
 impl Default for Settings {
@@ -529,6 +531,7 @@ impl Default for Settings {
             hide_dock_icon: false,
             auto_check_update: true,
             sync_range: SyncRange::All,
+            hidden_nav: Vec::new(),
         }
     }
 }
