@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { linkifyHtml } from "../linkify";
 
 // 邮件 HTML 渲染：sandbox iframe + CSP（default-src 'none'，邮件自带脚本/onxxx 一律不执行）+ 后端 sanitize 三重保护。
 // 注意：sandbox 必须带 allow-scripts —— macOS WebKit 在「禁止脚本」的 frame 里连父页面挂上去的事件监听也不触发，
 // 不带的话点链接没反应（Chrome 里却正常，容易误判）。邮件自身脚本仍被 CSP 和 sanitize 挡住。
-// 高度按内容自适应；链接点击交给外部（系统浏览器）打开。
+// 高度按内容自适应；链接点击交给外部（系统浏览器）打开。正文里写成文字的网址先转成链接再显示（LHZP-3554）。
 
 const CSP =
   "default-src 'none'; script-src 'none'; img-src data: cid: https: http:; style-src 'unsafe-inline'; font-src data:; media-src data:; base-uri 'none'; form-action 'none'";
@@ -63,7 +64,8 @@ export function HtmlFrame({ html, onLink, minHeight = 60, dark = false }: Props)
   const designed = useMemo(() => isDesignedHtml(html), [html]);
   // 每次渲染读取一次字号：界面大小切换后，重新渲染时正文字号跟着变
   const fontPx = currentBaseFontPx();
-  const srcDoc = useMemo(() => buildDoc(html, dark, designed, fontPx), [html, dark, designed, fontPx]);
+  const linked = useMemo(() => linkifyHtml(html), [html]);
+  const srcDoc = useMemo(() => buildDoc(linked, dark, designed, fontPx), [linked, dark, designed, fontPx]);
   const linkRef = useRef(onLink);
   linkRef.current = onLink;
   const cleanupRef = useRef<(() => void) | null>(null);
