@@ -13,3 +13,119 @@ html.platform-win ::-webkit-scrollbar-thumb {
   background-clip: padding-box;
 }
 html.platform-win ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text, #888) 38%, transparent); }
+
+/* ---------- 自绘标题栏（LHZP-3613）：主窗口去掉了系统标题栏，顶栏兼作标题栏 ----------
+   三块顶栏回到 64px：r8-drag.css 为 macOS 交通灯和拖动多留的 8px 在 Windows 上用不着。 */
+html.platform-win .sidebar-top.drag-host,
+html.platform-win .reader-toolbar.r2-tb.drag-host,
+html.platform-win .list-pane .list-head.r2-head.r15-head.drag-host {
+  height: 64px;
+  min-height: 64px;
+  padding-top: 0;
+}
+html.platform-win .list-pane .list-head.r2-head.r15-head.drag-host.selecting {
+  height: auto;
+  padding-top: 8px;
+}
+
+/* 侧栏左上角（macOS 放交通灯的地方）：百邮图标 + 名字，图标和下面导航图标的中线对齐、名字和导航文字左对齐 */
+html.platform-win .win-brand {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-left: 31px;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+html.platform-win .win-brand img {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+html.platform-win .win-brand-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 右上角的最小化 / 最大化 / 关闭（WindowControls.tsx）：贴边 46×32，颜色照 Windows 11。
+   层级高于弹窗遮罩（100）和写信窗口，弹窗开着也能最小化、关闭；低于提示气泡（1000）。 */
+html.platform-win {
+  --win-controls-w: 138px;
+}
+.win-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 900;
+  display: flex;
+}
+.win-controls button {
+  width: 46px;
+  height: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: 10px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets";
+}
+.win-controls button:hover {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.win-controls button:active {
+  background: color-mix(in srgb, var(--text) 15%, transparent);
+}
+.win-controls button.close:hover {
+  background: #c42b1c;
+  color: #ffffff;
+}
+.win-controls button.close:active {
+  background: color-mix(in srgb, #c42b1c 88%, transparent);
+  color: #ffffff;
+}
+
+/* 阅读区工具栏是最右边那块：右侧让出窗口按钮的宽度，账号标签、⋯ 不会压在按钮下面。
+   窗口窄时图标组跟着变窄：图标排成只露一行的折行，放不下的整个换到看不见的第二行（不会只露半个、也不伸到按钮下面）；
+   ⋯ 固定在图标组最右边（右侧留出它的位置），始终点得到。 */
+html.platform-win .reader-toolbar.r2-tb.drag-host {
+  padding-right: calc(var(--win-controls-w) + 8px);
+}
+html.platform-win .r2-tb .tb-icons {
+  flex: 0 1 auto;
+  min-width: 0;
+  position: relative;
+  flex-wrap: wrap;
+  height: calc(32px * var(--ui-scale));
+  overflow: hidden;
+  padding-right: calc(32px * var(--ui-scale) + 10px);
+}
+/* 行首一个零宽占位（负外边距抵掉它后面的间距，图标位置不变）：
+   有了它，第一个图标放不下时也会整个换到第二行，而不是只被裁掉一半 */
+html.platform-win .r2-tb .tb-icons::before {
+  content: "";
+  width: 0;
+  height: calc(32px * var(--ui-scale));
+  margin-left: -10px;
+}
+html.platform-win .r2-tb .tb-icons .rm-wrap {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+/* 账号标签只占图标放完后剩下的地方（flex-basis 0），不和图标抢；剩下的地方比它宽时靠右，不够时从末尾截断 */
+html.platform-win .r2-tb .acc-tag {
+  flex: 1000 1 0px;
+  justify-content: safe flex-end;
+}
+
+/* 写信窗口最大化：上边让出窗口按钮的高度，自己的最大化 / 关闭不被盖住 */
+html.platform-win .compose.max {
+  height: calc(100vh - 24px - 32px);
+  margin-top: 32px;
+}

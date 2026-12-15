@@ -26,6 +26,7 @@ import { Sidebar } from "./components/Sidebar";
 import { MessageList, type DateArchiveRequest, type ListActions } from "./components/MessageList";
 import { DateArchiveDialog, type DateArchiveReq } from "./components/DateArchive";
 import { TooltipLayer } from "./components/Tooltip";
+import { WindowControls } from "./components/WindowControls";
 import { Reader, type ReaderActions } from "./components/Reader";
 import { Compose, type ComposeInitial } from "./components/Compose";
 import { SnoozeMenu } from "./components/Snooze";
@@ -2130,6 +2131,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
       />
       <Toasts />
       <TooltipLayer />
+      <WindowControls />
     </div>
   );
 }

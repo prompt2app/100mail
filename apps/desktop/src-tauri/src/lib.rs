@@ -117,6 +117,14 @@ pub fn run() {
                 });
             }
             app.manage(AppState { engine });
+            // Windows：主窗口不用系统标题栏（LHZP-3613）。界面按 macOS 隐藏标题栏设计，顶栏本身就是标题栏，
+            // 再叠一条系统标题栏，顶部就空出一大截；最小化 / 最大化 / 关闭由前端 WindowControls 画在右上角。
+            // 去掉边框后 Tauri 自己接管四边拖动改大小；保留阴影（Windows 11 上还有圆角）。
+            #[cfg(windows)]
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.set_decorations(false);
+                let _ = w.set_shadow(true);
+            }
             // 主窗口在 tauri.conf.json 里是隐藏创建的：手动打开时在这里显示；
             // 开机自动启动（带 --autostart 参数）时不弹窗口，在后台收信，点程序坞/托盘图标再打开
             if autostart::launched_at_login() {
