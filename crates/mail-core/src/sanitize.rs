@@ -20,10 +20,15 @@ pub fn sanitize_html(raw: &str, cid_map: &HashMap<String, String>, allow_remote:
 
     let mut b = ammonia::Builder::default();
     // 营销邮件靠内联 style 排版，class 用于签名等识别；默认白名单会把它们删掉。
-    b.add_generic_attributes(["style", "class"]);
+    b.add_generic_attributes(["style", "class", "id", "align", "valign", "bgcolor", "width", "height", "dir"]);
+    // 表格排版邮件（Cloudflare 等）的按钮底色、卡片宽度、行间距全靠这些老式属性：
+    // 删掉 bgcolor 后按钮成了白底白字，删掉 cellspacing/width 后版面散开（LHZP 邮件按钮不见）。
+    b.add_tag_attributes("table", ["border", "cellpadding", "cellspacing", "role"]);
+    b.add_tags(["font", "center"]);
+    b.add_tag_attributes("font", ["color", "face", "size"]);
     b.url_schemes(HashSet::from(["http", "https", "mailto", "cid", "data"]))
         .link_rel(Some("noopener noreferrer nofollow"))
-        .clean_content_tags(HashSet::from(["script", "style", "iframe", "object", "embed", "form", "noscript", "frame", "frameset"]))
+        .clean_content_tags(HashSet::from(["script", "style", "iframe", "object", "embed", "form", "noscript", "frame", "frameset", "title"]))
         .attribute_filter(move |element, attr, value| {
             let v = value.trim();
             if element == "img" && attr == "src" {
@@ -55,8 +60,74 @@ pub fn sanitize_html(raw: &str, cid_map: &HashMap<String, String>, allow_remote:
             }
             Some(value.into())
         });
-    let html = b.clean(raw).to_string();
+    // <style> 里有表格折叠、按钮文字颜色、链接颜色等排版规则；ammonia 只能整块删，这里先取出来清洗后放回最前面。
+    let css: String = extract_style_blocks(raw).iter().filter_map(|c| clean_css(c)).collect::<Vec<_>>().join("\n");
+    let body = b.clean(raw).to_string();
+    let html = if css.is_empty() { body } else { format!("<style>{css}</style>{body}") };
     Sanitized { html, has_remote_images: blocked.load(Ordering::Relaxed) }
+}
+
+/// 取出所有 `<style>…</style>` 的内容（不区分大小写）。
+fn extract_style_blocks(raw: &str) -> Vec<String> {
+    let lower = raw.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while let Some(i) = lower[pos..].find("<style") {
+        let start = pos + i;
+        let Some(gt) = lower[start..].find('>') else { break };
+        let content_start = start + gt + 1;
+        let Some(end) = lower[content_start..].find("</style") else { break };
+        out.push(raw[content_start..content_start + end].to_string());
+        pos = content_start + end + 7;
+    }
+    out
+}
+
+/// 清洗一段 CSS：去掉注释和 @import，url(...) 换成 none（防追踪像素/远程资源），
+/// 带转义符或脚本入口（expression/behavior 等）的整块丢弃；`<` 一律丢弃，防止闭合 style 标签。
+fn clean_css(css: &str) -> Option<String> {
+    let mut s = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(i) = rest.find("/*") {
+        s.push_str(&rest[..i]);
+        match rest[i + 2..].find("*/") {
+            Some(j) => rest = &rest[i + 2 + j + 2..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    s.push_str(rest);
+    let s = s.replace("<!--", "").replace("-->", "");
+    if s.contains('\\') || s.contains('<') {
+        return None;
+    }
+    let lower = s.to_ascii_lowercase();
+    if ["expression", "javascript:", "behavior", "-moz-binding", "@import", "@font-face", "image-set("]
+        .iter()
+        .any(|k| lower.contains(k))
+    {
+        return None;
+    }
+    // url( 不区分大小写替换成 none
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while let Some(k) = lower[i..].find("url(") {
+        let at = i + k;
+        out.push_str(&s[i..at]);
+        match lower[at..].find(')') {
+            Some(e) => i = at + e + 1,
+            None => {
+                i = s.len();
+                break;
+            }
+        }
+        out.push_str("none");
+    }
+    out.push_str(&s[i..]);
+    let out = out.trim().to_string();
+    if out.is_empty() { None } else { Some(out) }
 }
 
 /// 纯文本转 HTML（无 HTML 正文时使用）。
@@ -119,6 +190,24 @@ mod tests {
         assert!(!s.html.contains("track.example"), "{}", s.html);
         let s2 = sanitize_html(r#"<p style="width:expression(alert(1))">y</p>"#, &HashMap::new(), false);
         assert!(!s2.html.contains("expression"), "{}", s2.html);
+    }
+
+    #[test]
+    fn keeps_table_layout_attrs_and_cleaned_style_block() {
+        let raw = r##"<html><head><title>Hidden title</title><style>/* c */ .button a{color:#FFFFFF !important} table{border-collapse:collapse} .bg{background:url(https://t.example/p.gif)}</style></head>
+<body><table class="button" cellpadding="0" cellspacing="0" bgcolor="#FF6633" width="650" background="https://t.example/b.gif"><tr><td align="center" valign="top"><a href="https://x.example">Verify</a></td></tr></table></body></html>"##;
+        let s = sanitize_html(raw, &HashMap::new(), false);
+        assert!(s.html.contains(r##"bgcolor="#FF6633""##), "{}", s.html);
+        assert!(s.html.contains(r#"cellspacing="0""#), "{}", s.html);
+        assert!(s.html.contains(r#"width="650""#), "{}", s.html);
+        assert!(s.html.starts_with("<style>"), "{}", s.html);
+        assert!(s.html.contains("border-collapse:collapse"), "{}", s.html);
+        assert!(!s.html.contains("t.example"), "{}", s.html);
+        assert!(!s.html.contains("Hidden title"), "{}", s.html);
+        for bad in ["<style>a{x:expression(1)}</style>", "<style>@import 'https://e.example/a.css';</style>", r"<style>a{background:u\72l(https://e.example)}</style>"] {
+            let s = sanitize_html(bad, &HashMap::new(), true);
+            assert!(!s.html.contains("<style"), "{}", s.html);
+        }
     }
 
     #[test]
