@@ -99,7 +99,7 @@ export function SettingsPanel(props: Props) {
               onSuccess={props.onSuccess}
             />
           )}
-          {tab === "rules" && <RulesTab accounts={props.accounts} onError={props.onError} onSuccess={props.onSuccess} />}
+          {tab === "rules" && <RulesTab accounts={props.accounts} hiddenNav={props.settings.hiddenNav} onError={props.onError} onSuccess={props.onSuccess} />}
           {tab === "agents" && <AgentsTab accounts={props.accounts} onError={props.onError} onSuccess={props.onSuccess} />}
           {tab === "shortcuts" && <ShortcutsTab />}
         </div>

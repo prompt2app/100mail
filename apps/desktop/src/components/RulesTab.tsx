@@ -11,11 +11,13 @@ import { tipAttrs } from "./Tooltip";
 
 interface Props {
   accounts: Account[];
+  /** 侧栏里隐藏的项目：隐藏的文件夹不出现在规则的「移到文件夹」里 */
+  hiddenNav?: string[];
   onError: (msg: string) => void;
   onSuccess: (msg: string) => void;
 }
 
-export function RulesTab({ accounts, onError, onSuccess }: Props) {
+export function RulesTab({ accounts, hiddenNav, onError, onSuccess }: Props) {
   const { t } = useT();
   const [rules, setRules] = useState<MailRule[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -107,6 +109,7 @@ export function RulesTab({ accounts, onError, onSuccess }: Props) {
           req={{ rule: editing }}
           accounts={accounts.filter((a) => a.enabled)}
           folders={folders}
+          hiddenNav={hiddenNav}
           onClose={() => setEditing(null)}
           onDone={() => {
             setEditing(null);

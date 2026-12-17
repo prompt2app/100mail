@@ -19,7 +19,6 @@ import type {
   Settings,
   BlockScope,
 } from "./types";
-import { hiddenFolderKey } from "./types";
 import { I18nProvider, ToastProvider, useT, useToast } from "./context";
 import type { TranslationKey } from "./i18n";
 import { Sidebar } from "./components/Sidebar";
@@ -2022,8 +2021,8 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
         <RuleDialog
           req={ruleReq}
           accounts={activeAccounts}
-          // 侧栏里隐藏了的文件夹，新建规则时也不列出来
-          folders={folders.filter((f) => !(settings.hiddenNav ?? []).includes(hiddenFolderKey(f.id)))}
+          folders={folders}
+          hiddenNav={settings.hiddenNav}
           onClose={() => setRuleReq(null)}
           onDone={() => {
             setRuleReq(null);

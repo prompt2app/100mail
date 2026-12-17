@@ -1,7 +1,7 @@
 // 收件规则弹窗（第 38 节）：新建（按当前邮件预填）或编辑已有规则。
 import { useEffect, useMemo, useState } from "react";
 import * as api from "../api";
-import type { Account, Address, Folder, Id, MailRule, RuleAction, RuleConditions, RuleSaveResult } from "../types";
+import { hiddenFolderKey, type Account, type Address, type Folder, type Id, type MailRule, type RuleAction, type RuleConditions, type RuleSaveResult } from "../types";
 import { useT } from "../context";
 import { useExclusivePopup } from "../popups";
 import { folderDisplayName } from "../utils";
@@ -19,6 +19,8 @@ interface Props {
   /** 启用中的账号（停用的账号不出现在范围与文件夹里） */
   accounts: Account[];
   folders: Folder[];
+  /** 侧栏里隐藏的项目（settings.hiddenNav）：隐藏的文件夹不出现在「移到文件夹」里，正在编辑的规则指向的除外 */
+  hiddenNav?: string[];
   onClose: () => void;
   onDone: (res: RuleSaveResult) => void;
   onError: (msg: string) => void;
@@ -28,7 +30,7 @@ interface Props {
 type ActKind = "folder" | "archive" | "markRead" | "trash";
 const NEW_FOLDER = "__new__";
 
-export function RuleDialog({ req, accounts, folders, onClose, onDone, onError, onSuccess }: Props) {
+export function RuleDialog({ req, accounts, folders, hiddenNav, onClose, onDone, onError, onSuccess }: Props) {
   const { t } = useT();
   const editing = req.rule;
   const homeId: Id | undefined = editing?.accountId ?? req.message?.accountId ?? accounts[0]?.id;
@@ -54,8 +56,11 @@ export function RuleDialog({ req, accounts, folders, onClose, onDone, onError, o
   const folderOptions = useMemo(() => {
     const pool = scope === "this" ? folders.filter((f) => f.accountId === homeId) : folders.filter((f) => accounts.some((a) => a.id === f.accountId));
     const seen = new Map<string, { path: string; name: string }>();
+    const hidden = new Set(hiddenNav ?? []);
+    const current = editing?.action.kind === "folder" ? editing.action.path : undefined;
     for (const f of pool) {
       if (f.role !== "other" || seen.has(f.path)) continue;
+      if (hidden.has(hiddenFolderKey(f.id)) && f.path !== current) continue;
       seen.set(f.path, { path: f.path, name: folderDisplayName(f, t) });
     }
     const list = [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -63,7 +68,7 @@ export function RuleDialog({ req, accounts, folders, onClose, onDone, onError, o
     if (editing?.action.kind === "folder" && !seen.has(editing.action.path)) list.unshift({ path: editing.action.path, name: editing.action.path });
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folders, scope, homeId, accounts]);
+  }, [folders, scope, homeId, accounts, hiddenNav]);
   const initialAct: ActKind = editing ? (editing.action.kind === "newFolder" ? "folder" : editing.action.kind) : "folder";
   const [actKind, setActKind] = useState<ActKind>(initialAct);
   // 新建时默认选第一个自定义文件夹（与下拉框显示一致）
