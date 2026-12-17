@@ -1654,7 +1654,14 @@ export async function mockInvoke(cmd: string, args: Args = {}): Promise<unknown>
       return { ...acc };
     }
     case "list_rules":
-      return mailRules.slice().sort((a, b) => b.createdAt - a.createdAt).map((r) => ({ ...r }));
+      // 数组顺序就是执行顺序：新规则追加在最后
+      return mailRules.map((r) => ({ ...r }));
+    case "reorder_rules": {
+      const ids = (args.ruleIds as Id[]) ?? [];
+      const picked = ids.map((id) => mailRules.find((r) => r.id === id)).filter((r): r is MailRule => !!r);
+      mailRules = [...new Set([...picked, ...mailRules])];
+      return undefined;
+    }
     case "add_rule": {
       const conditions = normalizeMockConditions(args.conditions as RuleConditions);
       const accountId = args.accountId ? String(args.accountId) : undefined;

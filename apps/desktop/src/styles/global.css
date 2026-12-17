@@ -3547,6 +3547,39 @@ kbd {
   background: #ffffff;
 }
 
+/* 收件规则拖动排序：悬停时左边出现把手；拖动的行浮起跟着指针，其余行让位 */
+.bl-rule.sortable {
+  position: relative;
+  cursor: grab;
+  user-select: none;
+}
+.bl-rule .rule-grip {
+  position: absolute;
+  left: 1px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  color: var(--text-3, var(--text-2));
+  opacity: 0;
+  transition: opacity 0.12s;
+  pointer-events: none;
+}
+.bl-rule.sortable:hover .rule-grip,
+.bl-rule.dragging .rule-grip {
+  opacity: 0.7;
+}
+.bl-rule.drag-active {
+  transition: transform 0.15s ease;
+}
+.bl-rule.dragging {
+  transition: none;
+  z-index: 2;
+  cursor: grabbing;
+  background: var(--pane);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+  border-radius: 8px;
+}
+
 /* 屏蔽列表 / 收件规则每条右边的编辑、删除：小图标，删除悬停变红 */
 .bl-rule .icon-btn.bl-edit,
 .bl-rule .icon-btn.bl-del {

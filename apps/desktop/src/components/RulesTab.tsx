@@ -1,6 +1,6 @@
 // 设置 → 收件规则（第 38 节）：列表（条件 → 动作，已处理 N 封）、启用/暂停、编辑、删除。
 // 样式与「屏蔽列表」页统一（复用 bl- 系列类名）。
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import * as api from "../api";
 import type { Account, Folder, MailRule } from "../types";
 import { useT } from "../context";
@@ -55,6 +55,56 @@ export function RulesTab({ accounts, hiddenNav, onError, onSuccess }: Props) {
     }
   };
 
+  // 拖动排序：按住一行上下拖，松手后保存（上面的先执行）。用指针事件而不是 HTML5 拖放，Tauri 窗口里更可靠。
+  const listRef = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<{ from: number; to: number; dy: number; h: number } | null>(null);
+  const startDrag = (e: ReactPointerEvent<HTMLDivElement>, from: number) => {
+    if (e.button !== 0 || rules.length < 2 || (e.target as HTMLElement).closest("button")) return;
+    const rows = [...(listRef.current?.querySelectorAll<HTMLElement>(".rule-row") ?? [])];
+    const rects = rows.map((el) => el.getBoundingClientRect());
+    if (!rects[from]) return;
+    const startY = e.clientY;
+    const h = rects[from].height;
+    let started = false;
+    let to = from;
+    const onMove = (ev: PointerEvent) => {
+      const dy = ev.clientY - startY;
+      if (!started && Math.abs(dy) < 4) return;
+      started = true;
+      ev.preventDefault();
+      const center = rects[from].top + h / 2 + dy;
+      to = rects.filter((r, j) => j !== from && r.top + r.height / 2 < center).length;
+      setDrag({ from, to, dy, h });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setDrag(null);
+      if (!started || to === from) return;
+      const next = rules.slice();
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      setRules(next);
+      api
+        .reorderRules(next.map((r) => r.id))
+        .catch((err) => onError(String(err)))
+        .finally(() => void reload());
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+  /** 拖动中各行的位移：被拖的跟着指针，其余给它让位 */
+  const shiftOf = (j: number) => {
+    if (!drag) return 0;
+    const { from, to, dy, h } = drag;
+    if (j === from) return dy;
+    if (from < to && j > from && j <= to) return -h;
+    if (to < from && j >= to && j < from) return h;
+    return 0;
+  };
+
   const remove = async (r: MailRule) => {
     try {
       await api.removeRule(r.id);
@@ -72,10 +122,21 @@ export function RulesTab({ accounts, hiddenNav, onError, onSuccess }: Props) {
           <div className="bl-title">{t("tabRules")}</div>
           <span className="bl-count">{rules.length || ""}</span>
         </div>
-        <div className="bl-list">
+        <div className="bl-list" ref={listRef}>
           {rules.length === 0 && <div className="bl-empty">{t("ruleEmptyList")}</div>}
-          {rules.map((r) => (
-            <div className={`bl-rule rule-row${r.enabled ? "" : " paused"}`} key={r.id}>
+          {rules.map((r, i) => (
+            <div
+              className={`bl-rule rule-row${r.enabled ? "" : " paused"}${rules.length > 1 ? " sortable" : ""}${drag?.from === i ? " dragging" : ""}${drag ? " drag-active" : ""}`}
+              key={r.id}
+              style={drag ? { transform: `translateY(${shiftOf(i)}px)` } : undefined}
+              onPointerDown={(e) => startDrag(e, i)}
+              title={rules.length > 1 && !drag ? t("ruleDragHint") : undefined}
+            >
+              {rules.length > 1 && (
+                <span className="rule-grip" aria-hidden="true">
+                  <Icon name="grip" size={14} />
+                </span>
+              )}
               <div className="bl-grow">
                 <div className="rule-sum">{describeRule(r, t, folders)}</div>
                 <div className="bl-meta">

@@ -3168,6 +3168,11 @@ impl Engine {
         Ok(RuleSaveResult { rule: updated, affected })
     }
 
+    /// 调整收件规则顺序：ids 从上到下，上面的先执行（一封邮件只执行第一条命中的规则）。
+    pub fn reorder_rules(&self, ids: &[String]) -> Result<()> {
+        self.store.reorder_mail_rules(ids)
+    }
+
     /// 删除规则。已经移走的邮件不会移回。
     pub fn remove_rule(&self, rule_id: &str) -> Result<()> {
         if self.store.delete_mail_rule(rule_id)? {

@@ -89,7 +89,7 @@ pub fn matches(c: &RuleConditions, from: &Address, subject: &str) -> bool {
     true
 }
 
-/// 第一条命中的启用规则（rules 已按创建顺序排好）。
+/// 第一条命中的启用规则（rules 已按列表顺序排好，上面的先执行）。
 pub fn first_match<'a>(rules: &'a [MailRule], from: &Address, subject: &str) -> Option<&'a MailRule> {
     rules.iter().find(|r| r.enabled && matches(&r.conditions, from, subject))
 }

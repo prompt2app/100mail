@@ -167,6 +167,8 @@ export const addRule = (input: { conditions: RuleConditions; action: RuleAction;
   call<RuleSaveResult>("add_rule", input);
 export const updateRule = (rule: MailRule, applyExisting: boolean) => call<RuleSaveResult>("update_rule", { rule, applyExisting });
 export const removeRule = (ruleId: Id) => call<void>("remove_rule", { ruleId });
+/** 调整收件规则顺序：ruleIds 从上到下，上面的先执行 */
+export const reorderRules = (ruleIds: Id[]) => call<void>("reorder_rules", { ruleIds });
 export const previewRule = (conditions: RuleConditions, accountId?: Id) => call<number>("preview_rule", { conditions, accountId });
 export const previewBlock = (messageIds: Id[], scope: BlockScope) =>
   call<BlockPreview>("preview_block", { messageIds, scope });

@@ -74,6 +74,12 @@ const MIGRATIONS: &[&str] = &[
     CREATE TABLE server_contacts (account_id TEXT NOT NULL, email TEXT NOT NULL, name TEXT,
         PRIMARY KEY (account_id, email));
     "#,
+    // 收件规则可调顺序：position 小的先执行。老规则按原来的创建先后编号，执行结果不变。
+    r#"
+    ALTER TABLE rules ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+    UPDATE rules SET position = (SELECT COUNT(*) FROM rules r2
+        WHERE r2.created_at < rules.created_at OR (r2.created_at = rules.created_at AND r2.id < rules.id));
+    "#,
 ];
 
 /// 停用账号（第 37 节）的子查询：列表、搜索、归档、角标都排除它们的邮件。
@@ -1085,16 +1091,16 @@ impl Store {
 
     pub fn list_mail_rules(&self) -> Result<Vec<MailRule>> {
         let c = self.conn.lock().unwrap();
-        let mut st = c.prepare(&format!("{MAIL_RULE_SELECT} ORDER BY created_at DESC, id"))?;
+        let mut st = c.prepare(&format!("{MAIL_RULE_SELECT} ORDER BY position, created_at, id"))?;
         let rows = st.query_map([], mail_rule_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// 对某账号生效的启用规则：所有账号共用的 + 只属于该账号的。按创建顺序（先建先执行）。
+    /// 对某账号生效的启用规则：所有账号共用的 + 只属于该账号的。按列表顺序（上面的先执行）。
     pub fn enabled_mail_rules_for_account(&self, account_id: &str) -> Result<Vec<MailRule>> {
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare(&format!(
-            "{MAIL_RULE_SELECT} WHERE enabled = 1 AND (account_id IS NULL OR account_id = ?1) ORDER BY created_at, id"
+            "{MAIL_RULE_SELECT} WHERE enabled = 1 AND (account_id IS NULL OR account_id = ?1) ORDER BY position, created_at, id"
         ))?;
         let rows = st.query_map(params![account_id], mail_rule_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1108,8 +1114,9 @@ impl Store {
     pub fn insert_mail_rule(&self, r: &MailRule) -> Result<()> {
         let c = self.conn.lock().unwrap();
         c.execute(
-            "INSERT INTO rules(id, account_id, enabled, created_at, hits, last_hit_at, conditions, action)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            // 新规则排在最后（优先级最低）
+            "INSERT INTO rules(id, account_id, enabled, created_at, hits, last_hit_at, conditions, action, position)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,(SELECT COALESCE(MAX(position), -1) + 1 FROM rules))",
             params![
                 r.id,
                 r.account_id,
@@ -1121,6 +1128,29 @@ impl Store {
                 json(&r.action)?
             ],
         )?;
+        Ok(())
+    }
+
+    /// 按给定 id 顺序重排收件规则（第一个最先执行）。没列出的规则保持相对顺序排在后面。
+    pub fn reorder_mail_rules(&self, ids: &[String]) -> Result<()> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction()?;
+        let all: Vec<String> = {
+            let mut st = tx.prepare("SELECT id FROM rules ORDER BY position, created_at, id")?;
+            let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut order: Vec<&String> = ids.iter().filter(|id| all.contains(id)).collect();
+        order.dedup();
+        for id in &all {
+            if !order.contains(&id) {
+                order.push(id);
+            }
+        }
+        for (i, id) in order.iter().enumerate() {
+            tx.execute("UPDATE rules SET position = ?2 WHERE id = ?1", params![id, i as i64])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -1888,5 +1918,69 @@ mod server_contacts_tests {
         // 删除账号时一并删除
         st.delete_account("acc1").unwrap();
         assert!(st.list_server_contacts("acc1").unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod rule_order_tests {
+    use super::*;
+    use crate::model::{RuleAction, RuleConditions};
+
+    fn rule(id: &str, created_at: i64) -> MailRule {
+        MailRule {
+            id: id.into(),
+            conditions: RuleConditions { subject_contains: Some(id.into()), ..Default::default() },
+            action: RuleAction::MarkRead,
+            account_id: None,
+            enabled: true,
+            created_at,
+            hits: 0,
+            last_hit_at: None,
+        }
+    }
+
+    fn ids(v: Vec<MailRule>) -> Vec<String> {
+        v.into_iter().map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn new_rules_go_last_and_reorder_changes_execution_order() {
+        let st = Store::open_in_memory().unwrap();
+        st.insert_mail_rule(&rule("a", 30)).unwrap();
+        st.insert_mail_rule(&rule("b", 10)).unwrap();
+        st.insert_mail_rule(&rule("c", 20)).unwrap();
+        // 按加入先后排，不看 created_at
+        assert_eq!(ids(st.list_mail_rules().unwrap()), ["a", "b", "c"]);
+        assert_eq!(ids(st.enabled_mail_rules_for_account("x").unwrap()), ["a", "b", "c"]);
+
+        st.reorder_mail_rules(&["c".into(), "a".into()]).unwrap();
+        // 没列出的 b 排到后面
+        assert_eq!(ids(st.list_mail_rules().unwrap()), ["c", "a", "b"]);
+        assert_eq!(ids(st.enabled_mail_rules_for_account("x").unwrap()), ["c", "a", "b"]);
+
+        st.insert_mail_rule(&rule("d", 1)).unwrap();
+        assert_eq!(ids(st.list_mail_rules().unwrap()), ["c", "a", "b", "d"]);
+    }
+
+    #[test]
+    fn migration_numbers_old_rules_by_creation_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            let n = MIGRATIONS.len() - 1;
+            for (i, sql) in MIGRATIONS[..n].iter().enumerate() {
+                c.execute_batch(&format!("BEGIN;{sql}\nPRAGMA user_version = {};COMMIT;", i + 1)).unwrap();
+            }
+            for (id, t) in [("late", 300), ("early", 100), ("mid", 200)] {
+                c.execute(
+                    "INSERT INTO rules(id, created_at, conditions, action) VALUES(?1, ?2, '{\"subjectContains\":\"x\"}', '{\"kind\":\"markRead\"}')",
+                    params![id, t],
+                )
+                .unwrap();
+            }
+        }
+        let st = Store::open(&path).unwrap();
+        assert_eq!(ids(st.list_mail_rules().unwrap()), ["early", "mid", "late"]);
     }
 }

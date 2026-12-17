@@ -412,6 +412,11 @@ pub async fn update_rule(state: State<'_, AppState>, rule: MailRule, apply_exist
 }
 
 #[tauri::command]
+pub async fn reorder_rules(state: State<'_, AppState>, rule_ids: Vec<String>) -> CmdResult<()> {
+    engine(&state).reorder_rules(&rule_ids).map_err(err)
+}
+
+#[tauri::command]
 pub async fn remove_rule(state: State<'_, AppState>, rule_id: String) -> CmdResult<()> {
     engine(&state).remove_rule(&rule_id).map_err(err)
 }

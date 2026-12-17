@@ -46,6 +46,7 @@ permissions = [
   "allow-add-rule",
   "allow-update-rule",
   "allow-remove-rule",
+  "allow-reorder-rules",
   "allow-preview-rule",
   "allow-oauth-configured",
   "allow-oauth-start",

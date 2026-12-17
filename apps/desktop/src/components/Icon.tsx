@@ -20,6 +20,7 @@ const PATHS = {
   plus: "M12 5v14 M5 12h14",
   check: "M5 12.5l4.5 4.5L19 7",
   chevronDown: "M6 9.5l6 6 6-6",
+  grip: "M9 6h.01 M15 6h.01 M9 12h.01 M15 12h.01 M9 18h.01 M15 18h.01",
   chevronsUpDown: "M12 4.5v15 M8.5 8L12 4.5 15.5 8 M8.5 16L12 19.5 15.5 16",
   chevronRight: "M9.5 6l6 6-6 6",
   reply: "M9.5 7.5L4.5 12.5l5 5 M4.5 12.5H14a6 6 0 0 1 6 6",

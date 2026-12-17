@@ -181,6 +181,7 @@ pub fn run() {
             commands::add_rule,
             commands::update_rule,
             commands::remove_rule,
+            commands::reorder_rules,
             commands::preview_rule,
             commands::oauth_configured,
             commands::oauth_start,
