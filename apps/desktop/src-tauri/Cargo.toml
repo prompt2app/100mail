@@ -26,6 +26,8 @@ tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
 # 开机启动（设置 → 通用）：macOS 用 LaunchAgent，Windows 写注册表 Run 项
 tauri-plugin-autostart = "2"
+# 单实例：避免重启时系统恢复和 LaunchAgent、或用户重复打开时启动两个百邮（两个菜单栏图标 / 重复同步）
+tauri-plugin-single-instance = "2"
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
@@ -37,9 +39,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1", features = ["v4"] }
 url = "2"
 
-# Windows：再次打开百邮时把已在运行的窗口叫出来（而不是开第二个）；读系统语言
+# Windows：读系统语言
 [target.'cfg(windows)'.dependencies]
-tauri-plugin-single-instance = "2"
 sys-locale = "0.3"
 
 # macOS 系统通知：UNUserNotificationCenter（副标题、前台展示横幅）。只在 notify.rs 的 mac 模块里使用。

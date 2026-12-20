@@ -54,9 +54,20 @@ fn init_logging() {
 pub fn run() {
     init_logging();
     let builder = tauri::Builder::default();
-    // Windows：已经在运行时再次打开（开始菜单、桌面快捷方式）只把原来的窗口叫出来。必须是第一个插件。
-    #[cfg(windows)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)));
+    // 单实例：已经在运行时再次打开只通知现有实例并退出（避免重启恢复 + 开机自启同时启动出两个菜单栏图标）。
+    // 必须是第一个插件；设了 P2A_DATA_DIR 测试模式时放行多开，避免影响真实百邮。
+    let builder = if commands::test_data_dir().is_none() {
+        builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // 开机自启晚于系统恢复启动时，不要把主窗口弹出来，静默退掉重复实例即可
+            if args.iter().any(|a| a == autostart::ARG) {
+                tracing::info!("检测到已有百邮运行，忽略重复的开机自启");
+                return;
+            }
+            show_main(app);
+        }))
+    } else {
+        builder
+    };
     builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
