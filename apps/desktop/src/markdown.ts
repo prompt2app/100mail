@@ -81,7 +81,19 @@ function splitRow(line: string): string[] {
   let l = line.trim();
   if (l.startsWith("|")) l = l.slice(1);
   if (l.endsWith("|") && !l.endsWith("\\|")) l = l.slice(0, -1);
-  return l.split(/(?<!\\)\|/).map((c) => c.trim());
+  // 不用后行断言 /(?<!\\)\|/：macOS 12 的 WebKit 不支持 lookbehind，会让整包解析失败
+  const cells: string[] = [];
+  let cur = "";
+  for (let i = 0; i < l.length; i++) {
+    if (l[i] === "|" && l[i - 1] !== "\\") {
+      cells.push(cur.trim());
+      cur = "";
+    } else {
+      cur += l[i];
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
 }
 
 function indentOf(line: string): number {
