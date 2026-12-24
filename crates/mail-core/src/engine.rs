@@ -1,6 +1,7 @@
 //! 同步引擎：把 store / imap / smtp / mime / sanitize 串起来。
 //! 不依赖 Tauri：外壳通过 `EventSink` 接收事件，通过 `Secrets` 读写授权码（macOS 钥匙串）。
 
+use std::time::Instant;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -124,6 +125,8 @@ pub struct Engine {
     /// 串行化草稿的服务器副本替换，避免同一草稿两次保存并发时留下两份。
     /// 每个账号一条远程操作队列：同一账号的标记/移动按提交顺序执行，避免快速切换时服务器状态与界面相反。
     remote_queues: Mutex<HashMap<String, tokio::sync::mpsc::UnboundedSender<RemoteJob>>>,
+    /// 本地改了但服务器可能还没体现的标记：(邮件 id, 标记) → 状态。同步时以本地值为准。
+    local_flags: Mutex<HashMap<(String, &'static str), LocalFlag>>,
     /// Google 应用配置（第二轮）；None = 未配置，oauth_configured 为 false。
     google: Mutex<Option<OAuthClient>>,
     /// 是否有一键授权正在进行（同一时间只允许一个）。
@@ -424,6 +427,7 @@ impl Engine {
             outbox_wake: Arc::new(Notify::new()),
             started: AtomicBool::new(false),
             remote_queues: Mutex::new(HashMap::new()),
+            local_flags: Mutex::new(HashMap::new()),
             google: Mutex::new(None),
             oauth_active: AtomicBool::new(false),
             oauth_cancel: Arc::new(Notify::new()),
@@ -1018,6 +1022,7 @@ impl Engine {
         known_paths: &HashSet<String>,
         backfill_out: &mut Vec<(String, Vec<u32>)>,
     ) -> Result<i64> {
+        let sync_started = Instant::now();
         let fid = folder_id_of(account_id, &rf.path);
         let prev = self.store.get_folder(&fid)?;
         let folder = Folder {
@@ -1227,6 +1232,7 @@ impl Engine {
                         old.summary.from = s.from;
                         old.summary.to = s.to;
                         old.summary.cc = s.cc;
+                        keep_local_flags(&self.local_flags.lock().unwrap(), &mut old, sync_started);
                         old
                     }
                     None => {
@@ -1337,8 +1343,10 @@ impl Engine {
         let skip = recent.len().saturating_sub(FLAG_REFRESH_WINDOW);
         recent.drain(..skip);
         for (uid, flags) in conn.fetch_flags(&recent).await? {
+            let local = self.local_flags.lock().unwrap();
             if let Some(mut m) = self.store.get_message_by_uid(&fid, uid)? {
                 apply_flags(&mut m, flags);
+                keep_local_flags(&local, &mut m, sync_started);
                 self.store.upsert_message(&m)?;
             }
         }
@@ -2214,6 +2222,8 @@ impl Engine {
         on_done: Option<DoneFn>,
     ) -> Result<()> {
         let removes = matches!(op, RemoteOp::Move { .. } | RemoteOp::Expunge);
+        // 必须在写本地库之前登记，否则正在进行的同步可能在两者之间写回旧值
+        self.track_flags(&ids, &op);
         let mut snapshots: Vec<StoredMessage> = Vec::new();
         let mut changed: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut remove_ids: Vec<String> = Vec::new();
@@ -2305,6 +2315,41 @@ impl Engine {
     }
 
     /// 按账号把操作放进对应的队列（同一账号严格按提交顺序执行）。
+    fn track_flags(&self, ids: &[String], op: &RemoteOp) {
+        let RemoteOp::Flag { flag, add } = op else { return };
+        let mut local = self.local_flags.lock().unwrap();
+        local.retain(|_, f| f.done_at.map_or(true, |t| t.elapsed().as_secs() < 600));
+        for id in ids {
+            // 与 enqueue 的快照一致：库里没有的邮件不会提交，也就不登记
+            if !matches!(self.store.get_message(id), Ok(Some(_))) {
+                continue;
+            }
+            let f = local.entry((id.clone(), *flag)).or_insert(LocalFlag { value: *add, inflight: 0, done_at: None });
+            f.value = *add;
+            f.inflight += 1;
+            f.done_at = None;
+        }
+    }
+
+    /// 远程标记结束：成功的记下完成时间；失败的撤掉登记，让同步以服务器为准。
+    fn settle_flags(&self, snaps: &[StoredMessage], op: &RemoteOp, done: &HashSet<String>) {
+        let RemoteOp::Flag { flag, .. } = op else { return };
+        let mut local = self.local_flags.lock().unwrap();
+        for s in snaps {
+            let key = (s.summary.id.clone(), *flag);
+            let Some(f) = local.get_mut(&key) else { continue };
+            f.inflight = f.inflight.saturating_sub(1);
+            if f.inflight > 0 {
+                continue;
+            }
+            if done.contains(&s.summary.id) {
+                f.done_at = Some(Instant::now());
+            } else {
+                local.remove(&key);
+            }
+        }
+    }
+
     fn enqueue_by_account(
         self: &Arc<Self>,
         snapshots: Vec<StoredMessage>,
@@ -2352,6 +2397,7 @@ impl Engine {
         if let Some(cb) = job.on_done.take() {
             cb(done.clone());
         }
+        self.settle_flags(&job.snaps, &job.op, &done);
         if let Err(e) = res {
             for s in &job.snaps {
                 // 服务器上已经没有的邮件不回滚：本地行保持删除，同步会把它们从列表里清掉
@@ -3116,6 +3162,7 @@ impl Engine {
                 snaps.push(m);
             }
         }
+        self.track_flags(&ids, &op);
         self.enqueue_by_account(snaps, op, &BTreeMap::new(), None, &BTreeMap::new());
         Ok(())
     }
@@ -4049,6 +4096,29 @@ pub(crate) fn read_draft_files(draft: &Draft) -> Result<Vec<OutgoingFile>> {
 /// 服务器头部是否为 multipart/mixed（有附件的常见结构）。用于列表回形针图标的首次判断，正文打开后会精确修正。
 fn looks_multipart_mixed(header: &[u8]) -> bool {
     String::from_utf8_lossy(header).to_ascii_lowercase().contains("multipart/mixed")
+}
+
+struct LocalFlag {
+    value: bool,
+    /// 还在排队 / 执行中的远程操作数
+    inflight: u32,
+    /// 全部成功提交的时间
+    done_at: Option<Instant>,
+}
+
+/// 同步开始前还没提交完的标记，服务器返回的是旧值，用本地值盖回去。
+fn keep_local_flags(local: &HashMap<(String, &'static str), LocalFlag>, m: &mut StoredMessage, since: Instant) {
+    for (flag, field) in [
+        ("\\Seen", &mut m.summary.seen),
+        ("\\Flagged", &mut m.summary.flagged),
+        ("\\Answered", &mut m.summary.answered),
+    ] {
+        if let Some(f) = local.get(&(m.summary.id.clone(), flag)) {
+            if f.done_at.map_or(true, |t| t >= since) {
+                *field = f.value;
+            }
+        }
+    }
 }
 
 fn apply_flags(m: &mut StoredMessage, f: RemoteFlags) {

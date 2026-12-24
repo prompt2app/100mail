@@ -246,6 +246,27 @@ async fn flags_read_star_sync_both_ways() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn sync_keeps_local_flags_while_store_is_pending() {
+    let h = setup().await;
+    let uid = h.fake.add("INBOX", &msg_raw("排队中", "a@example.com", "Message-ID: <p1@x>\r\n", "x"), &[]);
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    let id = inbox_ids(&h)[0].id.clone();
+    h.fake.state.lock().unwrap().store_delay_ms = 2000;
+    h.engine.set_seen(vec![id.clone()], true).unwrap();
+    // 服务器还没收到标记时同步：本地不能退回未读
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert!(!h.fake.flags("INBOX", uid).contains("\\Seen"), "用例前提：标记应仍在排队");
+    assert!(inbox_ids(&h)[0].seen, "同步把刚标的已读覆盖回未读了");
+    let fake = h.fake.clone();
+    assert!(wait_until(|| fake.flags("INBOX", uid).contains("\\Seen"), 10).await);
+    // 提交完成后仍以服务器为准：别处改回未读能同步下来
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    h.fake.state.lock().unwrap().folders.get_mut("INBOX").unwrap().msgs[0].flags.remove("\\Seen");
+    h.engine.sync_account(&h.account.id).await.unwrap();
+    assert!(!inbox_ids(&h)[0].seen);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn archive_and_delete_move_messages() {
     let h = setup().await;
     let a = h.fake.add("INBOX", &msg_raw("归档我", "a@example.com", "Message-ID: <r1@x>\r\n", "x"), &[]);

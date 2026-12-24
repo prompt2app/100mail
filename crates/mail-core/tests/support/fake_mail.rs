@@ -42,6 +42,8 @@ struct FState {
     create_collides: bool,
     /// true 时 UID MOVE 只要集合里有服务器上不存在的 UID 就整条返回 NO（模拟腾讯企业邮 / QQ：`100001 Mails not exist!`）。
     reject_missing_uids: bool,
+    /// UID STORE 延迟执行的毫秒数（模拟服务器慢、标记还在后台排队时就发生了同步）。
+    store_delay_ms: u64,
 }
 
 #[derive(Clone)]
@@ -366,6 +368,10 @@ async fn serve_imap(sock: tokio::net::TcpStream, state: Arc<Mutex<FState>>) {
         };
         let (cmd, args) = rest.split_once(' ').unwrap_or((rest, ""));
         let cmd = cmd.to_uppercase();
+        if cmd == "UID" && args.to_uppercase().starts_with("STORE") {
+            let delay = state.lock().unwrap().store_delay_ms;
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        }
         let mut out: Vec<u8> = Vec::new();
         let ok = |t: &str| format!("{t} OK done\r\n").into_bytes();
         match cmd.as_str() {
