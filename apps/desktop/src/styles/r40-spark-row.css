@@ -34,7 +34,7 @@
 /* ---------- 列表更清爽（参照 Spark）----------
    原来三行文字行距只有 17~18px，挤在 68px 里；摘要、时间用深灰，整屏显得密。
    改为：行高 70px（MessageList ROW_H），三行各 20px、上下 5px；头像 30 → 26px；
-   已读主题常规字重、近黑；摘要 / 时间 / 分组标题统一浅灰。未读蓝点、加粗不变。 */
+   已读主题常规字重；摘要 / 时间 / 分组标题统一浅灰。未读蓝点、加粗不变。 */
 .list-pane .vlist .row {
   padding-top: calc(5px * var(--ui-scale));
   padding-bottom: calc(5px * var(--ui-scale));
@@ -72,6 +72,19 @@
 }
 :root[data-theme="light"] .list-pane .vlist .row-subject {
   color: #2c2f35;
+}
+/* 已读调淡，未读（近黑 + 蓝点 + 标题加粗）才显眼：发件人 600 → 500，发件人和主题用深灰。
+   不写 .list-pane：优先级要低于 r39 草稿「无收件人 / 无主题」的浅灰 */
+:root[data-theme] .vlist .row:not(.unread) .row-from-text {
+  font-weight: 500;
+}
+:root[data-theme="light"] .vlist .row:not(.unread) .row-from-text,
+:root[data-theme="light"] .vlist .row:not(.unread) .row-subject {
+  color: #4a4f5a;
+}
+:root[data-theme="dark"] .vlist .row:not(.unread) .row-from-text,
+:root[data-theme="dark"] .vlist .row:not(.unread) .row-subject {
+  color: #b4bac4;
 }
 :root[data-theme="light"] .list-pane .vlist .row-snippet,
 :root[data-theme="light"] .list-pane .vlist .row-time,
