@@ -1345,9 +1345,13 @@ impl Engine {
         for (uid, flags) in conn.fetch_flags(&recent).await? {
             let local = self.local_flags.lock().unwrap();
             if let Some(mut m) = self.store.get_message_by_uid(&fid, uid)? {
+                let before = (m.summary.seen, m.summary.flagged, m.summary.answered);
                 apply_flags(&mut m, flags);
                 keep_local_flags(&local, &mut m, sync_started);
-                self.store.upsert_message(&m)?;
+                // 绝大多数邮件的标记没变，不用写库
+                if before != (m.summary.seen, m.summary.flagged, m.summary.answered) {
+                    self.store.upsert_message(&m)?;
+                }
             }
         }
         self.store.update_folder_sync(&fid, info.uidvalidity, last_uid)?;

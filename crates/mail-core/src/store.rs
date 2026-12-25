@@ -304,7 +304,8 @@ impl Store {
         let c = self.conn.lock().unwrap();
         c.execute(
             "INSERT INTO folders(id, account_id, path, data, uidvalidity, last_uid) VALUES(?1,?2,?3,?4,?5,?6)
-             ON CONFLICT(id) DO UPDATE SET data = excluded.data, uidvalidity = excluded.uidvalidity, last_uid = excluded.last_uid",
+             ON CONFLICT(id) DO UPDATE SET data = excluded.data, uidvalidity = excluded.uidvalidity, last_uid = excluded.last_uid
+             WHERE data IS NOT excluded.data OR uidvalidity IS NOT excluded.uidvalidity OR last_uid IS NOT excluded.last_uid",
             params![
                 row.folder.id,
                 row.folder.account_id,
@@ -408,10 +409,31 @@ impl Store {
     // ---------- 邮件 ----------
 
     /// 插入或覆盖一封邮件（按 folder_id + uid 唯一）。调用方负责保留本地字段（pinned、snooze）。
+    /// 同步每分钟都会对大量没变化的邮件调用这里：内容一样就不写库；
+    /// 主题和正文没变（只改了已读、星标等）就不重建全文索引，否则每天会白写几百 GB。
     pub fn upsert_message(&self, m: &StoredMessage) -> Result<()> {
         let s = &m.summary;
+        let sum_json = json(s)?;
+        let extra_json = json(&m.extra)?;
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction()?;
+        // (thread_id, subject, sum_json, extra_json, body_raw 是否相同, deleted)
+        let old: Option<(String, String, String, String, bool, bool)> = tx
+            .query_row(
+                "SELECT thread_id, subject, sum_json, extra_json, body_raw IS ?2, deleted FROM messages WHERE id = ?1",
+                params![s.id, m.body_raw],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            )
+            .optional()?;
+        let mut fts_same = false;
+        if let Some((thread_id, subject, old_sum, old_extra, body_same, deleted)) = &old {
+            let extra_same = *old_extra == extra_json;
+            if extra_same && *body_same && !*deleted && *thread_id == s.thread_id && *old_sum == sum_json {
+                return Ok(());
+            }
+            fts_same = *subject == s.subject
+                && (extra_same || unjson::<DetailExtra>(old_extra).is_ok_and(|e| e.text.unwrap_or_default() == m.extra.text.as_deref().unwrap_or_default()));
+        }
         tx.execute(
             "INSERT INTO messages(id, account_id, folder_id, uid, thread_id, date, subject, seen, flagged, answered,
                 pinned, has_attachments, snooze_until, deleted, sum_json, extra_json, body_raw)
@@ -423,15 +445,16 @@ impl Store {
             params![
                 s.id, s.account_id, s.folder_id, m.uid as i64, s.thread_id, s.date, s.subject,
                 s.seen as i64, s.flagged as i64, s.answered as i64, s.pinned as i64,
-                s.has_attachments as i64, s.snooze_until, json(s)?, json(&m.extra)?, m.body_raw
+                s.has_attachments as i64, s.snooze_until, sum_json, extra_json, m.body_raw
             ],
         )?;
-        tx.execute("DELETE FROM fts WHERE message_id = ?1", params![s.id])?;
-        let body = m.extra.text.clone().unwrap_or_default();
-        tx.execute(
-            "INSERT INTO fts(message_id, subject, body) VALUES(?1, ?2, ?3)",
-            params![s.id, s.subject, body],
-        )?;
+        if !fts_same {
+            tx.execute("DELETE FROM fts WHERE message_id = ?1", params![s.id])?;
+            tx.execute(
+                "INSERT INTO fts(message_id, subject, body) VALUES(?1, ?2, ?3)",
+                params![s.id, s.subject, m.extra.text.as_deref().unwrap_or_default()],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -616,7 +639,7 @@ impl Store {
     pub fn update_folder_sync(&self, folder_id: &str, uidvalidity: u32, last_uid: u32) -> Result<()> {
         let c = self.conn.lock().unwrap();
         c.execute(
-            "UPDATE folders SET uidvalidity = ?2, last_uid = ?3 WHERE id = ?1",
+            "UPDATE folders SET uidvalidity = ?2, last_uid = ?3 WHERE id = ?1 AND (uidvalidity IS NOT ?2 OR last_uid IS NOT ?3)",
             params![folder_id, uidvalidity as i64, last_uid as i64],
         )?;
         Ok(())
@@ -1846,6 +1869,52 @@ mod search_tests {
         let mut v: Vec<String> = st.list_messages(&q, 1_000_000_000_000).unwrap().items.into_iter().map(|m| m.id).collect();
         v.sort();
         v
+    }
+
+    #[test]
+    fn unchanged_rows_are_not_rewritten_and_index_follows_content() {
+        let st = Store::open_in_memory().unwrap();
+        let writes = || st.conn.lock().unwrap().total_changes();
+        let mut f = folder("f1", "a1", FolderRole::Inbox);
+        st.put_folder(&f).unwrap();
+        let mut m = msg("m1", "f1", "a1", "季度报表", ("Li", "li@x.com"), "me@x.com", 100, false, false);
+        m.extra.text = Some("请查收附件内容".into());
+        m.body_raw = Some("raw".into());
+        st.upsert_message(&m).unwrap();
+
+        // 内容完全一样：一行都不写
+        let n = writes();
+        st.upsert_message(&m).unwrap();
+        st.put_folder(&f).unwrap();
+        assert_eq!(writes(), n);
+
+        // 只改已读：只写邮件这一行，不动全文索引，仍能搜到正文
+        m.summary.seen = true;
+        st.upsert_message(&m).unwrap();
+        assert_eq!(writes(), n + 1);
+        assert_eq!(st.get_message("m1").unwrap().unwrap(), m);
+        assert_eq!(ids(&st, "附件内容", MailboxRef::Folder { folder_id: "f1".into() }), ["m1"]);
+
+        // 正文变了：索引跟着更新
+        m.extra.text = Some("会议改到周五下午".into());
+        st.upsert_message(&m).unwrap();
+        assert_eq!(ids(&st, "改到周五", MailboxRef::Folder { folder_id: "f1".into() }), ["m1"]);
+        assert!(ids(&st, "附件内容", MailboxRef::Folder { folder_id: "f1".into() }).is_empty());
+
+        // 只有 body_raw 变了也要存下来
+        m.body_raw = Some("raw2".into());
+        st.upsert_message(&m).unwrap();
+        assert_eq!(st.get_message("m1").unwrap().unwrap().body_raw.as_deref(), Some("raw2"));
+
+        // 游标：变了才写
+        st.update_folder_sync("f1", 7, 9).unwrap();
+        let n = writes();
+        st.update_folder_sync("f1", 7, 9).unwrap();
+        assert_eq!(writes(), n);
+        f.uidvalidity = Some(7);
+        f.last_uid = 10;
+        st.put_folder(&f).unwrap();
+        assert_eq!(st.get_folder("f1").unwrap().unwrap().last_uid, 10);
     }
 
     #[test]
