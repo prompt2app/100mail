@@ -33,3 +33,7 @@ apps/desktop/.shots/
 # 只开源代码：设计文档、需求记录、截图不进仓库
 DESIGN.md
 docs/
+# 调试截图和页面快照
+/forward-menu.yml
+/qr-forward-*.png
+/site-100mail-*.png
