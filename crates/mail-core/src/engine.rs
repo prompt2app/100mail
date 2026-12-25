@@ -471,6 +471,15 @@ impl Engine {
         self.emit_accounts();
     }
 
+    /// 停用的账号不会再同步：同步途中停用、或同步途中退出软件留下的「同步中」要清掉，否则刷新图标一直转。
+    fn clear_stale_syncing(&self, mut acc: Account) {
+        if acc.status == AccountStatus::Syncing {
+            acc.status = AccountStatus::Ok;
+            let _ = self.store.put_account(&acc);
+            self.emit_accounts();
+        }
+    }
+
     fn password(&self, account_id: &str) -> Result<String> {
         self.secrets.get(account_id)?.ok_or_else(|| Error::msg("找不到该账号的授权码，请重新添加账号"))
     }
@@ -574,6 +583,7 @@ impl Engine {
             };
             if !acc.enabled {
                 // 第 37 节：已停用，不连服务器也不 IDLE；启用或手动同步时会被唤醒
+                self.clear_stale_syncing(acc);
                 wake.notified().await;
                 continue;
             }

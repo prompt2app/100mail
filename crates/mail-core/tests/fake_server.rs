@@ -2430,6 +2430,20 @@ async fn disabled_account_loop_stays_idle_until_enabled() {
     assert!(wait_until(|| inbox_ids(&h).len() == 1, 10).await, "启用后应立即同步");
 }
 
+/// 同步途中停用或退出软件，会把「同步中」留在库里；停用的账号不再同步，得主动清掉，否则刷新图标一直转。
+#[tokio::test(flavor = "multi_thread")]
+async fn disabled_account_does_not_stay_syncing() {
+    let h = setup().await;
+    let status = || h.engine.list_accounts().unwrap()[0].status;
+    let mut acc = h.engine.list_accounts().unwrap().remove(0);
+    acc.enabled = false;
+    acc.status = AccountStatus::Syncing;
+    h.engine.store().put_account(&acc).unwrap();
+    h.engine.start();
+    assert!(wait_until(|| status() == AccountStatus::Ok, 5).await, "启动后应清掉停用账号残留的「同步中」");
+    assert!(!h.engine.list_accounts().unwrap()[0].enabled, "账号仍是停用");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cli_refuses_disabled_account_even_when_shared() {
     let fake = Fake::start().await;

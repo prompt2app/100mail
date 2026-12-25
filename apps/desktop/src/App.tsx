@@ -1649,7 +1649,7 @@ function Workspace({ settings, onSettings }: { settings: Settings; onSettings: (
   const scheduledCount = outbox.filter((x) => x.status !== "sent" && x.sendAt - Date.now() > 60_000).length;
   const outboxFailed = outbox.filter((x) => x.status === "failed");
   const hasAccounts = accounts.length > 0;
-  const syncingNow = syncing || accounts.some((a) => a.status === "syncing");
+  const syncingNow = syncing || accounts.some((a) => a.enabled && a.status === "syncing");
 
   const toggleTheme = () => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
