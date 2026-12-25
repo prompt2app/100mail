@@ -209,7 +209,8 @@ impl Store {
     }
 
     fn init(conn: Connection) -> Result<Store> {
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        // temp_store：列表排序、窗口函数的临时表放内存，不然每次刷新列表都会写临时文件
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY;")?;
         // 桌面应用与命令行（100mail CLI）可能同时读写同一个库：遇到写锁最多等 5 秒，而不是立刻报错
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let store = Store { conn: Mutex::new(conn) };
@@ -661,8 +662,9 @@ impl Store {
         let threaded = q.threaded;
         // 窗口函数：会话模式下每个线程只保留最新一封。
         let partition = if threaded { "account_id, thread_id" } else { "id" };
+        // 只取用得到的列：SELECT * 会把每封邮件的正文也搬进临时表，大文件夹刷新一次要多写近 90 MB
         let cte = format!(
-            "WITH f AS (SELECT * FROM messages WHERE {filter}),
+            "WITH f AS (SELECT id, account_id, thread_id, date, pinned, seen, sum_json FROM messages WHERE {filter}),
              r AS (SELECT f.*, ROW_NUMBER() OVER (PARTITION BY {partition} ORDER BY date DESC) AS rn FROM f)"
         );
         let c = self.conn.lock().unwrap();
